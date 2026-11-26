@@ -9,10 +9,13 @@ import {
   collection,
   doc,
   getDoc,
+  onSnapshot,
   serverTimestamp,
+  Timestamp,
   writeBatch,
 } from "firebase/firestore";
 import { Link, useNavigate } from "react-router-dom";
+import AvailabilityNotice from "../components/AvailabilityNotice";
 import SiteFooter from "../components/SiteFooter";
 import {
   CAFE_CONTACT_PHONE,
@@ -36,7 +39,13 @@ import {
   PAYMENT_REFERENCE_CHECK_ERROR,
 } from "../utils/paymentReferenceRegistry.js";
 import { auth, db } from "../services/firebase";
+import {
+  DEFAULT_ORDERING_STATUS,
+  getReservationDateTimestamp,
+  normalizeOrderingStatus,
+} from "../services/orderingStatus";
 import { useAuth } from "../context/Authcontext";
+import { getManilaDateString } from "../utils/manilaDay.js";
 import {
   normalizePHPhone,
   PH_PHONE_VALIDATION_ERROR,
@@ -89,14 +98,7 @@ const terminateReceiptOcrWorker = async (worker) => {
   }
 };
 
-const getTodayDate = () => {
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, "0");
-  const day = String(today.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-};
+const getTodayDate = () => getManilaDateString();
 
 const isValidDraftDate = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -132,6 +134,11 @@ function ReservationsPage() {
     error: "",
   });
   const [formError, setFormError] = useState("");
+  const [orderingStatus, setOrderingStatus] = useState(
+    DEFAULT_ORDERING_STATUS,
+  );
+  const [orderingStatusLoaded, setOrderingStatusLoaded] = useState(false);
+  const [orderingStatusError, setOrderingStatusError] = useState("");
   const [reservationSelection, setReservationSelection] = useState({
     userId: null,
     date: "",
@@ -235,6 +242,10 @@ function ReservationsPage() {
     () => typeof navigator === "undefined" || navigator.onLine
   );
   const [contactCopyStatus, setContactCopyStatus] = useState("");
+  const sameDayReservationUnavailable = orderingStatusLoaded
+    && !orderingStatusError
+    && !orderingStatus.reservationsEnabled
+    && date === getTodayDate();
   const guestCount = Number(guests);
   const totalReservationFee =
     Number.isInteger(guestCount) && guestCount > 0
@@ -245,6 +256,34 @@ function ReservationsPage() {
       ? totalReservationFee / 2
       : totalReservationFee;
   const remainingBalance = totalReservationFee - amountPaidNow;
+
+  useEffect(() => {
+    const unsubscribe = onSnapshot(
+      doc(db, "cafeSettings", "orderingStatus"),
+      (settingsSnapshot) => {
+        try {
+          setOrderingStatus(normalizeOrderingStatus(
+            settingsSnapshot.exists() ? settingsSnapshot.data() : {},
+          ));
+          setOrderingStatusError("");
+        } catch (error) {
+          console.error("Unable to load reservation availability:", error);
+          setOrderingStatusError(
+            "We could not verify current reservation availability.",
+          );
+        }
+        setOrderingStatusLoaded(true);
+      },
+      (error) => {
+        console.error("Unable to load reservation availability:", error);
+        setOrderingStatusError(
+          "We could not verify current reservation availability.",
+        );
+        setOrderingStatusLoaded(true);
+      },
+    );
+    return unsubscribe;
+  }, []);
   const profileLoading = authLoading
     || Boolean(user?.uid && profileLoadedUid !== user.uid);
   const currentProfileLoadError =
@@ -671,6 +710,14 @@ function ReservationsPage() {
     if (submissionInProgressRef.current) return;
     setFormError("");
 
+    if (!orderingStatusLoaded || orderingStatusError) {
+      setFormError(
+        orderingStatusError
+          || "Please wait while we check reservation availability.",
+      );
+      return;
+    }
+
     if (!isOnline || (typeof navigator !== "undefined" && !navigator.onLine)) {
       setSubmissionIssue("offline");
       return;
@@ -721,6 +768,16 @@ function ReservationsPage() {
     if (date < getTodayDate()) {
       alert(
         "Reservation date cannot be in the past. Please choose today or a future date."
+      );
+      return;
+    }
+
+    if (
+      !orderingStatus.reservationsEnabled
+      && date <= getTodayDate()
+    ) {
+      setFormError(
+        "Same-day reservations are currently unavailable. Choose a future date to continue.",
       );
       return;
     }
@@ -839,7 +896,7 @@ function ReservationsPage() {
         customerName: customerName.trim(),
         phone: normalizedPhone,
 
-        date,
+        date: getReservationDateTimestamp(date, Timestamp),
         time,
         guests: guestCount,
 
@@ -1145,6 +1202,33 @@ function ReservationsPage() {
                 required
               />
             </div>
+
+            {!orderingStatusLoaded && (
+              <p className="reservation-connectivity-notice" role="status">
+                Checking reservation availability...
+              </p>
+            )}
+            {orderingStatusError && (
+              <p className="reservation-error" role="alert">
+                {orderingStatusError}
+              </p>
+            )}
+            {!orderingStatus.reservationsEnabled && (
+              <AvailabilityNotice
+                heading={
+                  date === getTodayDate()
+                    ? "Same-day reservations are currently unavailable."
+                    : "Same-day reservations are currently paused."
+                }
+                operatingHours={orderingStatus.operatingHours}
+                closedMessage={orderingStatus.closedMessage}
+              />
+            )}
+            {sameDayReservationUnavailable && (
+              <p className="reservation-connectivity-notice" role="status">
+                Select a future date to submit a reservation.
+              </p>
+            )}
 
             <div className="form-group">
               <label htmlFor="time">
@@ -1490,6 +1574,9 @@ function ReservationsPage() {
               disabled={
                 isSubmitting
                 || !isOnline
+                || !orderingStatusLoaded
+                || Boolean(orderingStatusError)
+                || sameDayReservationUnavailable
                 || paymentProofBusy
                 || (Boolean(user?.uid) && (!profileReady || profileLoading))
                 || Boolean(currentProfileLoadError)

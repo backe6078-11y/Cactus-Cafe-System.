@@ -1,0 +1,55 @@
+.ordering-status-page .ordering-status-card {
+  gap: 1.25rem;
+}
+
+.ordering-status-hours {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.ordering-status-options {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.ordering-status-options .delivery-settings-toggle {
+  align-items: flex-start;
+}
+
+.ordering-status-options .delivery-settings-toggle > span:last-child {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.ordering-status-options small,
+.ordering-status-message small {
+  color: #6b6259;
+  font-size: 0.875rem;
+}
+
+.ordering-status-message select,
+.ordering-status-message textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid #d8d0c6;
+  border-radius: 0.6rem;
+  background: #fff;
+  color: #30291f;
+  font: inherit;
+}
+
+.ordering-status-message select {
+  min-height: 2.75rem;
+}
+
+.ordering-status-message textarea {
+  min-height: 5rem;
+  resize: vertical;
+}
+
+.ordering-status-message small {
+  display: block;
+  margin-top: 0.35rem;
+  text-align: right;
+}

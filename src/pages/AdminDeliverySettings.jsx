@@ -4,16 +4,24 @@ import {
   doc,
   onSnapshot,
   serverTimestamp,
-  setDoc,
+  writeBatch,
 } from "firebase/firestore";
 import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import { useAuth } from "../context/Authcontext";
 import { auth, db } from "../services/firebase";
+import {
+  DEFAULT_ORDERING_STATUS,
+  normalizeOrderingStatus,
+  STANDARD_OPERATING_HOURS,
+} from "../services/orderingStatus";
 import "../styles/AdminReviews.css";
 import "../styles/AdminSidebar.css";
 import "../styles/AdminDeliverySettings.css";
+
+const ORDERING_STATUS_REF = doc(db, "cafeSettings", "orderingStatus");
+const LEGACY_DELIVERY_REF = doc(db, "cafeSettings", "delivery");
 
 function AdminDeliverySettings() {
   const { user } = useAuth();
@@ -21,6 +29,9 @@ function AdminDeliverySettings() {
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [deliveryEnabled, setDeliveryEnabled] = useState(true);
   const [disableSundayDelivery, setDisableSundayDelivery] = useState(false);
+  const [orderingStatus, setOrderingStatus] = useState(
+    DEFAULT_ORDERING_STATUS,
+  );
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -30,49 +41,82 @@ function AdminDeliverySettings() {
   useEffect(() => {
     if (!user) return undefined;
 
-    const unsubscribe = onSnapshot(
-      doc(db, "cafeSettings", "delivery"),
-      (settingSnapshot) => {
-        if (!settingSnapshot.exists()) {
-          setDeliveryEnabled(true);
-          setDisableSundayDelivery(false);
-          setErrorMessage("");
-          setSettingsLoading(false);
-          return;
-        }
+    let orderingStatusData = null;
+    let deliverySettingsData = null;
+    let orderingStatusReady = false;
+    let deliverySettingsReady = false;
 
-        const settings = settingSnapshot.data();
-        const savedDeliveryEnabled = settings.deliveryEnabled === undefined
-          ? true
-          : settings.deliveryEnabled;
+    const applySettings = () => {
+      if (!orderingStatusReady || !deliverySettingsReady) return;
+
+      try {
+        const nextOrderingStatus = normalizeOrderingStatus(
+          orderingStatusData || {},
+        );
         if (
-          typeof savedDeliveryEnabled !== "boolean"
-          || typeof settings.disableSundayDelivery !== "boolean"
+          !orderingStatusData
+          && typeof deliverySettingsData?.deliveryEnabled === "boolean"
         ) {
-          const error = new Error("A delivery setting has an invalid value.");
-          console.error("Unable to load delivery settings:", error);
-          setErrorMessage(
-            "The saved setting is invalid. Choose a value and save to replace it.",
-          );
-          setSettingsLoading(false);
-          return;
+          nextOrderingStatus.deliveryEnabled =
+            deliverySettingsData.deliveryEnabled;
         }
-
-        setDeliveryEnabled(savedDeliveryEnabled);
-        setDisableSundayDelivery(settings.disableSundayDelivery);
+        if (
+          deliverySettingsData
+          && typeof deliverySettingsData.disableSundayDelivery !== "boolean"
+        ) {
+          throw new Error("A delivery setting has an invalid value.");
+        }
+        setOrderingStatus(nextOrderingStatus);
+        setDeliveryEnabled(nextOrderingStatus.deliveryEnabled);
+        setDisableSundayDelivery(
+          deliverySettingsData?.disableSundayDelivery === true,
+        );
         setErrorMessage("");
+      } catch (error) {
+        console.error("Unable to load delivery settings:", error);
+        setErrorMessage(
+          "The saved setting is invalid. Choose a value and save to replace it.",
+        );
+      } finally {
         setSettingsLoading(false);
+      }
+    };
+
+    const unsubscribeOrderingStatus = onSnapshot(
+      ORDERING_STATUS_REF,
+      (settingSnapshot) => {
+        orderingStatusData = settingSnapshot.exists()
+          ? settingSnapshot.data()
+          : null;
+        orderingStatusReady = true;
+        applySettings();
       },
       (error) => {
         console.error("Unable to load delivery settings:", error);
-        setErrorMessage(
-          "Could not load the current setting. You can try saving a valid value.",
-        );
+        setErrorMessage("Could not load the current setting. Try again.");
+        setSettingsLoading(false);
+      },
+    );
+    const unsubscribeDeliverySettings = onSnapshot(
+      LEGACY_DELIVERY_REF,
+      (settingSnapshot) => {
+        deliverySettingsData = settingSnapshot.exists()
+          ? settingSnapshot.data()
+          : null;
+        deliverySettingsReady = true;
+        applySettings();
+      },
+      (error) => {
+        console.error("Unable to load the Sunday delivery schedule:", error);
+        setErrorMessage("Could not load the Sunday delivery schedule.");
         setSettingsLoading(false);
       },
     );
 
-    return unsubscribe;
+    return () => {
+      unsubscribeOrderingStatus();
+      unsubscribeDeliverySettings();
+    };
   }, [user]);
 
   const handleSave = async () => {
@@ -82,12 +126,21 @@ function AdminDeliverySettings() {
       setSaving(true);
       setErrorMessage("");
       setSuccessMessage("");
-      await setDoc(doc(db, "cafeSettings", "delivery"), {
+      const batch = writeBatch(db);
+      batch.set(ORDERING_STATUS_REF, {
+        ...orderingStatus,
+        deliveryEnabled,
+        operatingHours: STANDARD_OPERATING_HOURS,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+      });
+      batch.set(LEGACY_DELIVERY_REF, {
         deliveryEnabled,
         disableSundayDelivery,
         updatedAt: serverTimestamp(),
         updatedBy: user.uid,
       });
+      await batch.commit();
       setSuccessMessage("Delivery settings saved.");
     } catch (error) {
       console.error("Unable to save delivery settings:", error);

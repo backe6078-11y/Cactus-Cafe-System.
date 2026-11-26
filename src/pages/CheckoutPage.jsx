@@ -18,6 +18,7 @@ import {
   NEGROS_OCCIDENTAL_PROVINCE,
   isWithinIsabelaDeliveryBounds,
 } from "../constants/isabelaAddress";
+import AvailabilityNotice from "../components/AvailabilityNotice";
 import {
   GCASH_ACCOUNT_NAME,
   GCASH_MOBILE_NUMBER,
@@ -49,6 +50,10 @@ import {
 import { getDeliveryFeeForBarangay } from "../utils/deliveryFees.js";
 import { isDeliveryAvailable } from "../utils/deliveryAvailability.js";
 import { getManilaDayState } from "../utils/manilaDay.js";
+import {
+  DEFAULT_ORDERING_STATUS,
+  normalizeOrderingStatus,
+} from "../services/orderingStatus";
 import { useAuth } from "../context/Authcontext";
 import "../styles/CheckoutPage.css";
 
@@ -273,6 +278,11 @@ function CheckoutPage() {
     disableSundayDelivery: false,
     error: "",
   });
+  const [orderingStatus, setOrderingStatus] = useState(
+    DEFAULT_ORDERING_STATUS,
+  );
+  const [orderingStatusLoaded, setOrderingStatusLoaded] = useState(false);
+  const [orderingStatusError, setOrderingStatusError] = useState("");
   const [currentTime, setCurrentTime] = useState(() => new Date());
   const [details, setDetails] = useState({
     customerName: "",
@@ -580,6 +590,34 @@ function CheckoutPage() {
   }, []);
 
   useEffect(() => {
+    const unsubscribe = onSnapshot(
+      doc(db, "cafeSettings", "orderingStatus"),
+      (settingsSnapshot) => {
+        try {
+          setOrderingStatus(normalizeOrderingStatus(
+            settingsSnapshot.exists() ? settingsSnapshot.data() : {},
+          ));
+          setOrderingStatusError("");
+        } catch (error) {
+          console.error("Unable to load ordering status:", error);
+          setOrderingStatusError(
+            "We could not verify current ordering availability.",
+          );
+        }
+        setOrderingStatusLoaded(true);
+      },
+      (error) => {
+        console.error("Unable to load ordering status:", error);
+        setOrderingStatusError(
+          "We could not verify current ordering availability.",
+        );
+        setOrderingStatusLoaded(true);
+      },
+    );
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 60_000);
     return () => clearInterval(timer);
   }, []);
@@ -841,9 +879,18 @@ function CheckoutPage() {
     deliverySettings,
     currentTime,
   );
-  const deliveryOptionDisabled = !deliverySettings.loaded
+  const deliveryOptionDisabled = !orderingStatusLoaded
+    || Boolean(orderingStatusError)
+    || !deliverySettings.loaded
     || Boolean(deliverySettings.error)
-    || deliveryUnavailable;
+    || deliveryUnavailable
+    || !orderingStatus.deliveryEnabled;
+  const dineInOptionDisabled = !orderingStatusLoaded
+    || Boolean(orderingStatusError)
+    || !orderingStatus.dineInEnabled;
+  const takeoutOptionDisabled = !orderingStatusLoaded
+    || Boolean(orderingStatusError)
+    || !orderingStatus.takeoutEnabled;
 
   useEffect(() => {
     const userId = user?.uid;
@@ -935,6 +982,28 @@ function CheckoutPage() {
     event.preventDefault();
     if (submissionInProgress.current) return;
     setErrorMessage("");
+
+    if (!orderingStatusLoaded || orderingStatusError) {
+      setErrorMessage(
+        orderingStatusError
+          || "Please wait while we check ordering availability.",
+      );
+      return;
+    }
+
+    if (
+      (orderType === "dine-in" && !orderingStatus.dineInEnabled)
+      || (orderType === "takeout" && !orderingStatus.takeoutEnabled)
+      || (
+        orderType === "delivery"
+        && (!orderingStatus.deliveryEnabled || !deliverySettings.deliveryEnabled)
+      )
+    ) {
+      setErrorMessage(
+        "This fulfillment option is currently unavailable. Choose an enabled option below; your cart is preserved.",
+      );
+      return;
+    }
 
     if (!isOnline || (typeof navigator !== "undefined" && !navigator.onLine)) {
       setSubmissionIssue("offline");
@@ -1745,6 +1814,7 @@ function CheckoutPage() {
                   name="orderType"
                   value="takeout"
                   checked={orderType === "takeout"}
+                  disabled={takeoutOptionDisabled}
                   onChange={(event) => {
                     handleOrderTypeChange(event.target.value);
                     setErrorMessage("");
@@ -1798,6 +1868,7 @@ function CheckoutPage() {
                   name="orderType"
                   value="dine-in"
                   checked={orderType === "dine-in"}
+                  disabled={dineInOptionDisabled}
                   onChange={(event) => {
                     handleOrderTypeChange(event.target.value);
                     setPaymentMethod("cash");
@@ -1816,6 +1887,40 @@ function CheckoutPage() {
                 <span className="radio-mark" />
               </label>
             </div>
+
+            {!orderingStatusLoaded && (
+              <div className="delivery-day-notice" role="status">
+                Checking ordering availability...
+              </div>
+            )}
+            {orderingStatusError && (
+              <div className="delivery-day-notice" role="alert">
+                {orderingStatusError} Please try again before placing your
+                order.
+              </div>
+            )}
+            {!orderingStatus.dineInEnabled && (
+              <AvailabilityNotice
+                heading="Dine-In orders are currently unavailable."
+                operatingHours={orderingStatus.operatingHours}
+                closedMessage={orderingStatus.closedMessage}
+              />
+            )}
+            {(!orderingStatus.deliveryEnabled
+              || deliverySettings.deliveryEnabled === false) && (
+              <AvailabilityNotice
+                heading="Delivery orders are currently unavailable."
+                operatingHours={orderingStatus.operatingHours}
+                closedMessage={orderingStatus.closedMessage}
+              />
+            )}
+            {!orderingStatus.takeoutEnabled && (
+              <AvailabilityNotice
+                heading="Take-Out orders are currently unavailable."
+                operatingHours={orderingStatus.operatingHours}
+                closedMessage={orderingStatus.closedMessage}
+              />
+            )}
 
             {deliveryOptionDisabled && !deliverySettings.loaded && (
               <div className="delivery-day-notice" role="status">
@@ -2464,6 +2569,8 @@ function CheckoutPage() {
                 disabled={
                   submitting
                   || !isOnline
+                  || !orderingStatusLoaded
+                  || Boolean(orderingStatusError)
                   || !profileLoadDone
                   || (Boolean(auth.currentUser) && !customerProfile)
                   || Boolean(profileLoadError)
@@ -2472,11 +2579,16 @@ function CheckoutPage() {
                   || phoneCheckPending
                   || Boolean(phoneCheckError)
                   || (
+                    (orderType === "dine-in" && !orderingStatus.dineInEnabled)
+                    || (orderType === "takeout" && !orderingStatus.takeoutEnabled)
+                    || (
                     orderType === "delivery"
                     && (
                       !deliverySettings.loaded
                       || Boolean(deliverySettings.error)
                       || deliveryUnavailable
+                      || !orderingStatus.deliveryEnabled
+                    )
                     )
                   )
                 }

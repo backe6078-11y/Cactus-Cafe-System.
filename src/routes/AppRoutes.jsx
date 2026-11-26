@@ -32,6 +32,7 @@ import AdminMenu from "../pages/AdminMenu";
 import AdminUsers from "../pages/AdminUsers";
 import AdminPayments from "../pages/AdminPayments";
 import AdminDeliverySettings from "../pages/AdminDeliverySettings";
+import AdminOrderingStatus from "../pages/AdminOrderingStatus";
 import {
   getSafeCustomerReturnTo,
   savePendingEmailVerificationReturnTo,
@@ -158,6 +159,7 @@ function AppRoutesContent() {
   const hasAdminSidebar = [
     "/admin",
     "/admin/dashboard",
+    "/admin/ordering-status",
     "/admin/delivery-settings",
     "/admin/menu",
     "/admin/orders",
@@ -210,6 +212,14 @@ function AppRoutesContent() {
           element={
             <WorkspaceRoute>
               <AdminDeliverySettings />
+            </WorkspaceRoute>
+          }
+        />
+        <Route
+          path="/admin/ordering-status"
+          element={
+            <WorkspaceRoute>
+              <AdminOrderingStatus />
             </WorkspaceRoute>
           }
         />

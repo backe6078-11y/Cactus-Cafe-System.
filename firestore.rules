@@ -490,6 +490,39 @@ service cloud.firestore {
         );
     }
 
+    function orderingStatusConfig() {
+      let configPath = /databases/$(database)/documents/cafeSettings/orderingStatus;
+      return exists(configPath) ? get(configPath).data : {};
+    }
+
+    function legacyDeliveryIsEnabled() {
+      let deliveryPath = /databases/$(database)/documents/cafeSettings/delivery;
+      return !exists(deliveryPath)
+        || get(deliveryPath).data.get("deliveryEnabled", true) == true;
+    }
+
+    function orderTypeEnabled(orderType) {
+      let settings = orderingStatusConfig();
+      return orderType == "dine-in"
+          ? settings.get("dineInEnabled", true) == true
+          : orderType == "delivery"
+            ? settings.get("deliveryEnabled", true) == true
+              && legacyDeliveryIsEnabled()
+            : settings.get("takeoutEnabled", true) == true;
+    }
+
+    function reservationDateIsFutureManilaDate(date) {
+      return date is timestamp
+        && date.time() == duration.value(0, "h")
+        && date > (request.time + duration.value(8, "h")).date();
+    }
+
+    function reservationAvailabilityAllows(date) {
+      let settings = orderingStatusConfig();
+      return settings.get("reservationsEnabled", true) == true
+        || reservationDateIsFutureManilaDate(date);
+    }
+
     function validRequestData(data) {
       return data.keys().hasAll([
           "customerId",
@@ -507,6 +540,7 @@ service cloud.firestore {
         && validPhoneForCurrentUser(data.phone)
         && validRequestItems(data.items)
         && data.orderType in ["takeout", "delivery", "dine-in"]
+        && orderTypeEnabled(data.orderType)
         && validText(data.address, 500)
         && (
           data.orderType == "delivery"
@@ -2290,8 +2324,8 @@ service cloud.firestore {
         && data.customerEmail is string
         && validText(data.customerName, 120)
         && validPhoneForCurrentUser(data.phone)
-        && data.date is string
-        && data.date.size() == 10
+        && data.date is timestamp
+        && data.date.time() == duration.value(0, "h")
         && data.time is string
         && data.time.size() == 5
         && data.guests is int
@@ -2330,6 +2364,7 @@ service cloud.firestore {
     match /reservations/{reservationId} {
       allow create: if request.auth != null
         && validReservationCreation(request.resource.data)
+        && reservationAvailabilityAllows(request.resource.data.date)
         && phoneIsNotBlocked(request.resource.data.phone);
 
       allow read: if request.auth != null
@@ -2420,6 +2455,33 @@ service cloud.firestore {
         ])
         && request.resource.data.deliveryEnabled is bool
         && request.resource.data.disableSundayDelivery is bool
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /cafeSettings/orderingStatus {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdminOrStaff()
+        && request.resource.data.keys().size() == 8
+        && request.resource.data.keys().hasAll([
+          "dineInEnabled",
+          "deliveryEnabled",
+          "takeoutEnabled",
+          "reservationsEnabled",
+          "closedMessage",
+          "operatingHours",
+          "updatedAt",
+          "updatedBy"
+        ])
+        && request.resource.data.dineInEnabled is bool
+        && request.resource.data.deliveryEnabled is bool
+        && request.resource.data.takeoutEnabled is bool
+        && request.resource.data.reservationsEnabled is bool
+        && request.resource.data.closedMessage is string
+        && request.resource.data.closedMessage.size() <= 150
+        && request.resource.data.operatingHours == "8:00 AM – 7:00 PM"
         && request.resource.data.updatedAt == request.time
         && request.resource.data.updatedBy == request.auth.uid;
       allow delete: if false;

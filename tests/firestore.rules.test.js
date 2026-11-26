@@ -135,7 +135,7 @@ function makeReservation(userId, overrides = {}) {
     customerEmail: `${userId}@example.test`,
     customerName: "Cafe Customer",
     phone: "09123456789",
-    date: "2026-12-01",
+    date: Timestamp.fromDate(new Date("2999-12-01T00:00:00.000Z")),
     time: "18:00",
     guests: 2,
     notes: "",
@@ -152,6 +152,25 @@ function makeReservation(userId, overrides = {}) {
     paymentStatus: "pending_review",
     ...overrides,
   };
+}
+
+function getTodayInManila() {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Manila",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+      .formatToParts(new Date())
+      .filter(({ type }) => type !== "literal")
+      .map(({ type, value }) => [type, value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function dateOnlyTimestamp(dateString) {
+  return Timestamp.fromDate(new Date(`${dateString}T00:00:00.000Z`));
 }
 
 function makePaymentReferenceClaim(
@@ -795,7 +814,80 @@ describe("order access", () => {
   });
 });
 
+describe("ordering availability settings", () => {
+  it("allows public reads and restricts writes to admin and staff", async () => {
+    const config = {
+      dineInEnabled: true,
+      deliveryEnabled: true,
+      takeoutEnabled: true,
+      reservationsEnabled: false,
+      closedMessage: "Same-day reservations paused",
+      operatingHours: "8:00 AM – 7:00 PM",
+      updatedAt: serverTimestamp(),
+      updatedBy: "staff-1",
+    };
+    const staffDb = testEnv.authenticatedContext("staff-1").firestore();
+    const customerDb = testEnv.authenticatedContext("customer-1").firestore();
+    const publicDb = testEnv.unauthenticatedContext().firestore();
+    const statusRef = doc(staffDb, "cafeSettings/orderingStatus");
+
+    await assertSucceeds(setDoc(statusRef, config));
+    await assertSucceeds(getDoc(doc(publicDb, "cafeSettings/orderingStatus")));
+    await assertFails(
+      setDoc(doc(customerDb, "cafeSettings/orderingStatus"), config),
+    );
+  });
+});
+
 describe("admin-reviewed order request workflow", () => {
+  it("enforces each fulfillment toggle for new order requests", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(
+        doc(context.firestore(), "cafeSettings/orderingStatus"),
+        {
+          dineInEnabled: false,
+          deliveryEnabled: true,
+          takeoutEnabled: false,
+          reservationsEnabled: true,
+        },
+      );
+    });
+
+    const db = testEnv
+      .authenticatedContext("customer-1", { email: "customer@example.test" })
+      .firestore();
+    await assertFails(
+      setDoc(
+        doc(db, "orderRequests/closed-dine-in"),
+        makeRequest({ orderType: "dine-in" }),
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(db, "orderRequests/open-delivery"),
+        makeRequest({ orderType: "delivery" }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(db, "orderRequests/closed-takeout"),
+        makeRequest({ orderType: "takeout" }),
+      ),
+    );
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(
+        doc(context.firestore(), "cafeSettings/delivery"),
+        { deliveryEnabled: false },
+      );
+    });
+    await assertFails(
+      setDoc(
+        doc(db, "orderRequests/legacy-closed-delivery"),
+        makeRequest({ orderType: "delivery" }),
+      ),
+    );
+  });
   it("denies anonymous customer submissions", async () => {
     const db = testEnv.unauthenticatedContext().firestore();
     await assertFails(
@@ -1792,6 +1884,37 @@ describe("admin-reviewed order request workflow", () => {
 });
 
 describe("reservation access", () => {
+  it("blocks same-day reservations while allowing future dates when disabled", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(
+        doc(context.firestore(), "cafeSettings/orderingStatus"),
+        { reservationsEnabled: false },
+      );
+    });
+
+    const db = testEnv.authenticatedContext("customer-1").firestore();
+    await assertFails(
+      createReservationWithReference(
+        db,
+        "same-day-reservation",
+        makeReservation("customer-1", {
+          date: dateOnlyTimestamp(getTodayInManila()),
+          paymentReference: "SAME001",
+        }),
+      ),
+    );
+    await assertSucceeds(
+      createReservationWithReference(
+        db,
+        "future-reservation",
+        makeReservation("customer-1", {
+          date: dateOnlyTimestamp("2999-12-01"),
+          paymentReference: "FUTURE001",
+        }),
+      ),
+    );
+  });
+
   it("allows customers to create only their own pending reservations", async () => {
     const db = testEnv.authenticatedContext("customer-1").firestore();
 

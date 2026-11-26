@@ -3,6 +3,12 @@ import { useAuth } from "../context/Authcontext";
 
 const workspaceLinks = [
   {
+    icon: "◉",
+    label: "Ordering & Reservations Status",
+    to: "/admin/ordering-status",
+    role: "admin",
+  },
+  {
     icon: "⚙",
     label: "Delivery Settings",
     to: "/admin/delivery-settings",

@@ -26,6 +26,7 @@ const customerLinks = [
 ];
 
 const adminLinks = [
+  { label: "Ordering & Reservations Status", to: "/admin/ordering-status" },
   { label: "Delivery Settings", to: "/admin/delivery-settings" },
   { label: "Reviews", to: "/admin/reviews" },
   { label: "Customers & Security", to: "/admin/users" },

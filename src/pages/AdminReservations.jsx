@@ -12,6 +12,7 @@ import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
 import { useAuth } from "../context/Authcontext";
 import { auth, db } from "../services/firebase";
+import { getReservationDateString } from "../services/orderingStatus";
 import { getEffectiveRole } from "../utils/userRole";
 import { listBlockedPhones } from "../services/blockedPhoneService";
 import { updateStatusWithNotification } from "../services/notificationService";
@@ -52,9 +53,10 @@ const formatPaymentStatus = (status) =>
 
 const formatReservationDateForNotification = (reservation) => {
   const dateValue = reservation?.reservationDate || reservation?.date;
-  if (typeof dateValue !== "string") return "your scheduled date";
+  const dateString = getReservationDateString(dateValue);
+  if (!dateString) return "your scheduled date";
 
-  const date = new Date(`${dateValue}T00:00:00`);
+  const date = new Date(`${dateString}T00:00:00`);
   if (Number.isNaN(date.getTime())) return "your scheduled date";
 
   return date.toLocaleDateString("en-US", {
@@ -287,8 +289,8 @@ function AdminReservations() {
     "No email";
 
   const getReservationDate = (reservation) =>
-    reservation.reservationDate ||
-    reservation.date ||
+    getReservationDateString(reservation.reservationDate) ||
+    getReservationDateString(reservation.date) ||
     "Not specified";
 
   const getReservationTime = (reservation) =>

@@ -7,6 +7,10 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { auth, db } from "../services/firebase";
+import {
+  getReservationDateString,
+} from "../services/orderingStatus";
+import { getManilaDateString } from "../utils/manilaDay.js";
 import { useAuth } from "../context/Authcontext";
 import { useNavigate } from "react-router-dom";
 import "../styles/MyReservations.css";
@@ -30,32 +34,23 @@ const getReservationStatus = (reservation) =>
   String(reservation.status || "Pending").toLowerCase().trim();
 
 const getReservationDateState = (dateValue) => {
-  if (typeof dateValue !== "string" || !dateValue) return "";
+  const dateString = getReservationDateString(dateValue);
+  if (!dateString) return "";
 
-  const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue);
-  const reservationDate = dateParts
-    ? new Date(
-        Number(dateParts[1]),
-        Number(dateParts[2]) - 1,
-        Number(dateParts[3])
-      )
-    : new Date(dateValue);
+  const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString);
+  if (!dateParts) return "";
+  const reservationDate = new Date(`${dateString}T00:00:00.000Z`);
 
   if (Number.isNaN(reservationDate.getTime())) return "";
   if (
-    dateParts &&
-    (reservationDate.getFullYear() !== Number(dateParts[1]) ||
-      reservationDate.getMonth() !== Number(dateParts[2]) - 1 ||
-      reservationDate.getDate() !== Number(dateParts[3]))
+    reservationDate.getUTCFullYear() !== Number(dateParts[1])
+    || reservationDate.getUTCMonth() !== Number(dateParts[2]) - 1
+    || reservationDate.getUTCDate() !== Number(dateParts[3])
   ) {
     return "";
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  reservationDate.setHours(0, 0, 0, 0);
-
-  return reservationDate >= today ? "upcoming" : "past";
+  return dateString >= getManilaDateString() ? "upcoming" : "past";
 };
 
 function MyReservations() {
@@ -400,7 +395,10 @@ function MyReservations() {
                             </span>
                           )}
                         </span>
-                        <p>{reservation.date || "Not specified"}</p>
+                        <p>
+                          {getReservationDateString(reservation.date)
+                            || "Not specified"}
+                        </p>
                       </div>
 
                       <div className="reservation-detail-item reservation-detail-highlight">

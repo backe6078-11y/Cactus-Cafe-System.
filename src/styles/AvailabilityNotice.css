@@ -1,0 +1,14 @@
+.availability-closed-notice {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.75rem 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid #e8c98c;
+  border-radius: 0.75rem;
+  background: #fff8e9;
+  color: #69471c;
+}
+
+.availability-closed-notice p {
+  margin: 0;
+}
