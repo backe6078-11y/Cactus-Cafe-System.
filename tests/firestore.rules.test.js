@@ -2128,7 +2128,7 @@ describe("review access", () => {
     );
   });
 
-  it("allows admins to moderate reviews but not edit customer content", async () => {
+  it("prevents hiding or deleting reviews while allowing publication status updates", async () => {
     await testEnv.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       await Promise.all([
@@ -2151,9 +2151,16 @@ describe("review access", () => {
         moderatedBy: "customer-1",
       }),
     );
-    await assertSucceeds(
+    await assertFails(
       updateDoc(doc(adminDb, "reviews/review-1"), {
         status: "Hidden",
+        moderatedAt: serverTimestamp(),
+        moderatedBy: "admin-1",
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(adminDb, "reviews/review-1"), {
+        status: "Approved",
         moderatedAt: serverTimestamp(),
         moderatedBy: "admin-1",
       }),
@@ -2162,11 +2169,7 @@ describe("review access", () => {
       updateDoc(doc(adminDb, "reviews/review-1"), { comment: "Changed" }),
     );
     await assertFails(deleteDoc(doc(adminDb, "reviews/review-1")));
-
-    const deleteBatch = writeBatch(adminDb);
-    deleteBatch.delete(doc(adminDb, "reviews/review-1"));
-    deleteBatch.delete(doc(adminDb, "publicReviews/review-1"));
-    await assertSucceeds(deleteBatch.commit());
+    await assertFails(deleteDoc(doc(adminDb, "publicReviews/review-1")));
   });
 
   it("allows anonymous reads of valid public reviews", async () => {
@@ -2286,13 +2289,13 @@ describe("review access", () => {
     );
   });
 
-  it("allows admins to create, update, and delete public reviews", async () => {
+  it("allows admins to create and update public reviews but not delete them", async () => {
     const db = testEnv.authenticatedContext("admin-1").firestore();
     const reviewRef = doc(db, "publicReviews/admin-review");
 
     await assertSucceeds(setDoc(reviewRef, makePublicReview()));
     await assertSucceeds(updateDoc(reviewRef, makePublicReview({ rating: 4 })));
-    await assertSucceeds(deleteDoc(reviewRef));
+    await assertFails(deleteDoc(reviewRef));
   });
 
   it("rejects public review documents with invalid fields or shapes", async () => {

@@ -33,6 +33,21 @@ function getTimestampMillis(timestamp) {
   return 0;
 }
 
+function getQrPaymentProvider(record) {
+  const provider = [
+    record.paymentProvider,
+    record.qrProvider,
+    record.provider,
+    record.paymentChannel,
+    record.channel,
+  ].find((value) => typeof value === "string" && value.trim());
+  const normalizedProvider = provider?.trim().toLowerCase() || "";
+
+  if (normalizedProvider.includes("maya")) return "Maya";
+  if (normalizedProvider.includes("gcash")) return "GCash";
+  return "QR";
+}
+
 function requireCurrentAdmin(adminId) {
   const currentUser = auth.currentUser;
 
@@ -497,6 +512,128 @@ export async function loadAdminTransactionHistory(adminId) {
     (first, second) =>
       getTimestampMillis(second.timestamp) - getTimestampMillis(first.timestamp),
   );
+}
+
+export async function loadAdminQrPaymentRecords(adminId) {
+  requireCurrentAdmin(adminId);
+  const [ordersSnapshot, reservationsSnapshot, paymentRecordsSnapshot] =
+    await Promise.all([
+      getDocs(collection(db, "orders")),
+      getDocs(
+        query(
+          collection(db, "reservations"),
+          where("paymentMethod", "==", "qr"),
+        ),
+      ),
+      getDocs(collection(db, "paymentRecords")),
+    ]);
+
+  const representedRecordIds = new Set([
+    ...ordersSnapshot.docs.map((orderDocument) => orderDocument.id),
+    ...reservationsSnapshot.docs.map(
+      (reservationDocument) => reservationDocument.id,
+    ),
+  ]);
+  const orderRecords = ordersSnapshot.docs.flatMap((orderDocument) => {
+    const order = orderDocument.data();
+    if (order.paymentMethod !== "qr") return [];
+
+    return [{
+      id: `order-${orderDocument.id}`,
+      recordId: orderDocument.id,
+      recordType: "Order",
+      provider: getQrPaymentProvider(order),
+      paymentReference: order.paymentReference || order.referenceNumber || "",
+      amount: Number(order.total) || 0,
+      paymentStatus: order.paymentStatus || "unknown",
+      timestamp: order.paymentStatusUpdatedAt || order.createdAt || null,
+    }];
+  });
+  const reservationRecords = reservationsSnapshot.docs.map(
+    (reservationDocument) => {
+      const reservation = reservationDocument.data();
+      return {
+        id: `reservation-${reservationDocument.id}`,
+        recordId: reservationDocument.id,
+        recordType: "Reservation",
+        provider: getQrPaymentProvider(reservation),
+        paymentReference:
+          reservation.paymentReference || reservation.referenceNumber || "",
+        amount:
+          Number(
+            reservation.amountPaidNow
+              ?? reservation.amountPaid
+              ?? reservation.totalReservationFee,
+          ) || 0,
+        paymentStatus: reservation.paymentStatus || "unknown",
+        timestamp:
+          reservation.paymentStatusUpdatedAt || reservation.createdAt || null,
+      };
+    },
+  );
+  const legacyRecords = await Promise.all(
+    paymentRecordsSnapshot.docs.map(async (recordDocument) => {
+      const record = recordDocument.data();
+      const recordId = record.orderId || recordDocument.id;
+      if (representedRecordIds.has(recordId)) return null;
+
+      let submission = {};
+      if (
+        typeof record.currentSubmissionId === "string"
+        && record.currentSubmissionId
+        && !record.currentSubmissionId.includes("/")
+      ) {
+        const submissionSnapshot = await getDoc(
+          doc(
+            db,
+            "paymentRecords",
+            recordDocument.id,
+            "submissions",
+            record.currentSubmissionId,
+          ),
+        );
+        if (submissionSnapshot.exists()) {
+          submission = submissionSnapshot.data();
+        }
+      }
+      if (!submission.referenceNumber) {
+        const submissionsSnapshot = await getDocs(
+          collection(db, "paymentRecords", recordDocument.id, "submissions"),
+        );
+        submission = submissionsSnapshot.docs
+          .map((submissionDocument) => submissionDocument.data())
+          .sort(
+            (first, second) =>
+              (Number(second.attemptNumber) || 0)
+              - (Number(first.attemptNumber) || 0),
+          )[0] || submission;
+      }
+      representedRecordIds.add(recordId);
+
+      return {
+        id: `payment-record-${recordDocument.id}`,
+        recordId,
+        recordType: "Legacy QR record",
+        provider: getQrPaymentProvider(record),
+        paymentReference:
+          record.paymentReference || submission.referenceNumber || "",
+        amount: (Number(record.amountDue) || 0) / 100,
+        paymentStatus: record.paymentStatus || "unknown",
+        timestamp:
+          record.updatedAt
+          || record.lastSubmittedAt
+          || record.createdAt
+          || null,
+      };
+    }),
+  );
+
+  return [...orderRecords, ...reservationRecords, ...legacyRecords]
+    .filter(Boolean)
+    .sort(
+      (first, second) =>
+        getTimestampMillis(second.timestamp) - getTimestampMillis(first.timestamp),
+    );
 }
 
 export async function markCashOrderPaid({ orderId, adminId }) {

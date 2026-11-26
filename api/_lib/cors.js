@@ -1,6 +1,10 @@
 import process from "node:process";
 
 const FIREBASE_ORIGIN_SUFFIXES = [".web.app", ".firebaseapp.com"];
+const LOCAL_DEVELOPMENT_ORIGINS = new Set([
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+]);
 
 function parseOrigin(value) {
   try {
@@ -28,7 +32,12 @@ function isAllowedOrigin(origin) {
     .split(",")
     .map(parseOrigin)
     .filter(Boolean);
-  if (configuredOrigins.includes(parsedOrigin)) return true;
+  if (
+    configuredOrigins.includes(parsedOrigin)
+    || LOCAL_DEVELOPMENT_ORIGINS.has(parsedOrigin)
+  ) {
+    return true;
+  }
 
   const hostname = new URL(parsedOrigin).hostname;
   return FIREBASE_ORIGIN_SUFFIXES.some((suffix) => (

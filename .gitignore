@@ -27,3 +27,4 @@ menu-migration-reports/
 *.sln
 *.sw?
 .vercel
+.env*

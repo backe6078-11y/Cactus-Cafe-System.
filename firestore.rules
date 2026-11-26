@@ -841,16 +841,11 @@ service cloud.firestore {
           "moderatedAt",
           "moderatedBy"
         ])
-        && changedKeys.hasAll([
-          "status",
-          "moderatedAt",
-          "moderatedBy"
-        ])
+        && changedKeys.hasAny(["status"])
         && request.resource.data.status in [
           "Pending",
           "Approved",
-          "Rejected",
-          "Hidden"
+          "Rejected"
         ]
         && request.resource.data.moderatedAt == request.time
         && request.resource.data.moderatedBy == request.auth.uid;
@@ -2354,15 +2349,7 @@ service cloud.firestore {
           || isAdmin());
 
       allow update: if validAdminReviewModeration();
-      allow delete: if isAdmin()
-        && (
-          !exists(
-            /databases/$(database)/documents/publicReviews/$(reviewId)
-          )
-          || !existsAfter(
-            /databases/$(database)/documents/publicReviews/$(reviewId)
-          )
-        );
+      allow delete: if false;
     }
 
     match /publicReviews/{reviewId} {
@@ -2391,7 +2378,7 @@ service cloud.firestore {
 
       allow update: if isAdmin()
         && validPublicReview(request.resource.data);
-      allow delete: if isAdmin();
+      allow delete: if false;
     }
 
     match /menuItems/{menuItemId} {
@@ -2424,12 +2411,14 @@ service cloud.firestore {
       allow get: if true;
       allow list: if false;
       allow create, update: if isAdmin()
-        && request.resource.data.keys().size() == 3
+        && request.resource.data.keys().size() == 4
         && request.resource.data.keys().hasAll([
+          "deliveryEnabled",
           "disableSundayDelivery",
           "updatedAt",
           "updatedBy"
         ])
+        && request.resource.data.deliveryEnabled is bool
         && request.resource.data.disableSundayDelivery is bool
         && request.resource.data.updatedAt == request.time
         && request.resource.data.updatedBy == request.auth.uid;

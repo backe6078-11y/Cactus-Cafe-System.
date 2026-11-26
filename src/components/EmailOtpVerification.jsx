@@ -4,11 +4,21 @@ import { auth } from "../services/firebase";
 import "../styles/EmailOtpVerification.css";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+const SEND_CODE_ERROR_GUIDANCE =
+  "Please make sure your Google/Gmail account exists and is spelled correctly, then try again.";
+const VERIFY_CODE_ERROR_GUIDANCE =
+  "Please check your Gmail inbox or make sure your Google account exists, then try again.";
 
-async function postOtpRequest(path, payload) {
+function appendErrorGuidance(message, guidance) {
+  return message.includes(guidance) ? message : `${message} ${guidance}`;
+}
+
+async function postOtpRequest(path, payload, fallbackErrorMessage) {
   const currentUser = auth.currentUser;
   if (!currentUser) {
-    throw new Error("Your sign-in session ended. Please sign in again.");
+    const error = new Error("Your sign-in session ended. Please sign in again.");
+    error.status = 401;
+    throw error;
   }
 
   const token = await currentUser.getIdToken(true);
@@ -27,8 +37,9 @@ async function postOtpRequest(path, payload) {
       ? ` ${result.attemptsLeft} attempt${result.attemptsLeft === 1 ? "" : "s"} remain.`
       : "";
     const error = new Error(
-      `${result.error || "We could not complete email verification."}${remainingAttempts}`
+      `${result.error || fallbackErrorMessage}${remainingAttempts}`
     );
+    error.status = response.status;
     error.cooldownSeconds = result.cooldownSeconds;
     throw error;
   }
@@ -39,6 +50,7 @@ async function postOtpRequest(path, payload) {
 function EmailOtpVerification({
   mode = "card",
   onContinue,
+  onClose,
   onVerified,
 }) {
   const [code, setCode] = useState("");
@@ -64,12 +76,20 @@ function EmailOtpVerification({
     setIsSending(true);
 
     try {
-      const result = await postOtpRequest("/api/send-verification-code", {});
+      const result = await postOtpRequest(
+        "/api/send-verification-code",
+        {},
+        `We could not send the verification code. ${SEND_CODE_ERROR_GUIDANCE}`
+      );
       setInfoMessage(result.message);
       setCooldownUntil(Date.now() + result.cooldownSeconds * 1000);
       setNow(Date.now());
     } catch (error) {
-      setErrorMessage(error.message);
+      const message = error.status === 401
+        || Number.isFinite(error.cooldownSeconds)
+        ? error.message
+        : appendErrorGuidance(error.message, SEND_CODE_ERROR_GUIDANCE);
+      setErrorMessage(message);
       if (Number.isFinite(error.cooldownSeconds)) {
         setCooldownUntil(Date.now() + error.cooldownSeconds * 1000);
         setNow(Date.now());
@@ -109,15 +129,35 @@ function EmailOtpVerification({
     try {
       const result = await postOtpRequest(
         "/api/verify-email-code",
-        { code }
+        { code },
+        `Invalid or expired verification code. ${VERIFY_CODE_ERROR_GUIDANCE}`
       );
       setIsVerified(true);
       setInfoMessage(result.message);
       onVerified?.();
     } catch (error) {
-      setErrorMessage(error.message);
+      const message = error.status === 401 || error.status === 429
+        ? error.message
+        : appendErrorGuidance(error.message, VERIFY_CODE_ERROR_GUIDANCE);
+      setErrorMessage(message);
     } finally {
       setIsVerifying(false);
+    }
+  };
+
+  const handleClose = async () => {
+    setCode("");
+    setErrorMessage("");
+    setInfoMessage("");
+
+    try {
+      await onClose?.();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "We could not close email verification. Please try again."
+      );
     }
   };
 
@@ -126,10 +166,26 @@ function EmailOtpVerification({
       className="email-otp-panel"
       aria-labelledby="email-otp-title"
     >
-      <p className="email-otp-eyebrow">CACTUS CAFÉ · ACCOUNT SECURITY</p>
-      <h2 id="email-otp-title">
-        {isVerified ? "Gmail verified" : "Verify your email"}
-      </h2>
+      <div className="email-otp-heading">
+        <div className="email-otp-heading-copy">
+          <p className="email-otp-eyebrow">
+            CACTUS CAFÉ · ACCOUNT SECURITY
+          </p>
+          <h2 id="email-otp-title">
+            {isVerified ? "Gmail verified" : "Verify your email"}
+          </h2>
+        </div>
+        {mode === "modal" && onClose && !isVerified && (
+          <button
+            aria-label="Close email verification"
+            className="email-otp-close"
+            onClick={handleClose}
+            type="button"
+          >
+            ×
+          </button>
+        )}
+      </div>
       {isVerified ? (
         <>
           <div className="email-otp-feedback email-otp-success" role="status">

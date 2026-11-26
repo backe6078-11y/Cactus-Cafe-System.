@@ -15,10 +15,11 @@ import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
 import { auth, db } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
 import { maskCustomerName } from "../utils/maskCustomerName";
+import { toPublicReview } from "../utils/publicReview";
 import "../styles/AdminReviews.css";
 import "../styles/AdminSidebar.css";
 
-const REVIEW_STATUSES = ["All", "Pending", "Approved", "Rejected", "Hidden"];
+const REVIEW_RESTORE_BATCH_SIZE = 250;
 
 const formatDate = (timestamp) => {
   if (!timestamp?.toDate) {
@@ -54,13 +55,6 @@ const ReviewStatIcon = ({ name }) => {
         <path d="M9 8h6M9 12h6M9 16h3" />
       </>
     ),
-    pending: (
-      <>
-        <circle cx="12" cy="12" r="8" />
-        <path d="M12 7v5l3 2" />
-      </>
-    ),
-    approved: <path d="m5 12 4 4L19 6" />,
     rating: (
       <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z" />
     ),
@@ -125,18 +119,23 @@ function AdminReviews() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [moderatingIds, setModeratingIds] = useState(() => new Set());
 
   const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
 
   const loadReviews = useCallback(async () => {
     try {
       setError("");
+      setNotice("");
 
-      const snapshot = await getDocs(
-        collection(db, "reviews")
-      );
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        throw new Error("An administrator session is required.");
+      }
+
+      const [snapshot, publicSnapshot] = await Promise.all([
+        getDocs(collection(db, "reviews")),
+        getDocs(collection(db, "publicReviews")),
+      ]);
 
       const reviewList = snapshot.docs
         .map((reviewDoc) => ({
@@ -155,10 +154,80 @@ function AdminReviews() {
           return secondDate - firstDate;
         });
 
-      setReviews(reviewList);
+      const publicReviewIds = new Set(
+        publicSnapshot.docs.map((reviewDoc) => reviewDoc.id),
+      );
+      const reviewsToRestore = reviewList.flatMap((review) => {
+        const publicReview = toPublicReview(review);
+        if (!publicReview) return [];
+
+        const needsApproval = review.status !== "Approved";
+        const needsPublicRecord = !publicReviewIds.has(review.id);
+        if (!needsApproval && !needsPublicRecord) return [];
+
+        return [{
+          review,
+          publicReview,
+          needsApproval,
+          needsPublicRecord,
+        }];
+      });
+
+      for (
+        let start = 0;
+        start < reviewsToRestore.length;
+        start += REVIEW_RESTORE_BATCH_SIZE
+      ) {
+        const batch = writeBatch(db);
+        const reviewBatch = reviewsToRestore.slice(
+          start,
+          start + REVIEW_RESTORE_BATCH_SIZE,
+        );
+
+        for (const {
+          review,
+          publicReview,
+          needsApproval,
+          needsPublicRecord,
+        } of reviewBatch) {
+          if (needsApproval) {
+            batch.update(doc(db, "reviews", review.id), {
+              status: "Approved",
+              moderatedAt: serverTimestamp(),
+              moderatedBy: currentUser.uid,
+            });
+          }
+          if (needsPublicRecord) {
+            batch.set(doc(db, "publicReviews", review.id), publicReview);
+          }
+        }
+
+        await batch.commit();
+      }
+
+      const restoredIds = new Set(
+        reviewsToRestore.map(({ review }) => review.id),
+      );
+      setReviews(reviewList.map((review) => (
+        {
+          ...review,
+          isPublic: publicReviewIds.has(review.id)
+            || restoredIds.has(review.id),
+          ...(restoredIds.has(review.id) ? { status: "Approved" } : {}),
+        }
+      )));
+      if (reviewsToRestore.length > 0) {
+        setNotice(
+          `${reviewsToRestore.length} previously unpublished ${
+            reviewsToRestore.length === 1 ? "review was" : "reviews were"
+          } restored and published.`,
+        );
+      }
+      return reviewsToRestore.length;
     } catch (loadError) {
       console.error("Error loading reviews:", loadError);
       setError("Unable to load reviews. Please try again.");
+      return null;
     }
   }, []);
 
@@ -220,8 +289,6 @@ function AdminReviews() {
     const normalizedSearch = searchTerm.toLowerCase().trim();
 
     return reviews.filter((review) => {
-      const status = review.status || "Pending";
-
       const customerName =
         review.customerName ||
         review.name ||
@@ -231,9 +298,6 @@ function AdminReviews() {
         review.customerEmail ||
         review.email ||
         "No email";
-
-      const matchesStatus =
-        statusFilter === "All" || status === statusFilter;
 
       const searchableText = `
         ${customerName}
@@ -246,9 +310,9 @@ function AdminReviews() {
         normalizedSearch === "" ||
         searchableText.includes(normalizedSearch);
 
-      return matchesStatus && matchesSearch;
+      return matchesSearch;
     });
-  }, [reviews, searchTerm, statusFilter]);
+  }, [reviews, searchTerm]);
 
   const statistics = useMemo(() => {
     const totalRating = reviews.reduce(
@@ -256,18 +320,8 @@ function AdminReviews() {
       0
     );
 
-    const pending = reviews.filter(
-      (review) => (review.status || "Pending") === "Pending"
-    ).length;
-
-    const approved = reviews.filter(
-      (review) => review.status === "Approved"
-    ).length;
-
     return {
       total: reviews.length,
-      pending,
-      approved,
       average:
         reviews.length > 0
           ? (totalRating / reviews.length).toFixed(1)
@@ -279,51 +333,12 @@ function AdminReviews() {
     try {
       setRefreshing(true);
       setNotice("");
-      await loadReviews();
-      setNotice("Reviews refreshed.");
+      const restoredCount = await loadReviews();
+      if (restoredCount !== null && restoredCount === 0) {
+        setNotice("Reviews refreshed.");
+      }
     } finally {
       setRefreshing(false);
-    }
-  };
-
-  const handleHideReview = async (review) => {
-    if (moderatingIds.has(review.id)) return;
-
-    const currentUser = auth.currentUser;
-    if (!currentUser) {
-      setError("Sign in again before moderating reviews.");
-      return;
-    }
-
-    setModeratingIds((current) => new Set(current).add(review.id));
-    setError("");
-    setNotice("");
-
-    try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, "reviews", review.id), {
-        status: "Hidden",
-        moderatedAt: serverTimestamp(),
-        moderatedBy: currentUser.uid,
-      });
-      batch.delete(doc(db, "publicReviews", review.id));
-      await batch.commit();
-
-      setReviews((current) => current.map((item) =>
-        item.id === review.id
-          ? { ...item, status: "Hidden" }
-          : item
-      ));
-      setNotice("Review hidden and removed from the public site.");
-    } catch (moderationError) {
-      console.error("Error hiding customer review:", moderationError);
-      setError("Unable to hide this review. Please try again.");
-    } finally {
-      setModeratingIds((current) => {
-        const next = new Set(current);
-        next.delete(review.id);
-        return next;
-      });
     }
   };
 
@@ -420,7 +435,7 @@ function AdminReviews() {
               </p>
               <h1>Manage Reviews</h1>
               <p>
-                Review customer feedback, ratings, and moderation status in
+                Review customer feedback, ratings, and publication status in
                 one place.
               </p>
             </div>
@@ -468,7 +483,7 @@ function AdminReviews() {
           </header>
 
           {loading ? (
-            <AdminLoadingSkeleton label="Loading reviews" stats={4} rows={5} />
+            <AdminLoadingSkeleton label="Loading reviews" stats={2} rows={5} />
           ) : (
             <>
           <section className="reviews-overview">
@@ -479,26 +494,6 @@ function AdminReviews() {
               <span className="overview-stat-copy">
                 <span>Total Reviews</span>
                 <strong>{statistics.total}</strong>
-              </span>
-            </div>
-
-            <div className="overview-stat">
-              <span className="overview-stat-icon pending-reviews-icon">
-                <ReviewStatIcon name="pending" />
-              </span>
-              <span className="overview-stat-copy">
-                <span>Pending</span>
-                <strong>{statistics.pending}</strong>
-              </span>
-            </div>
-
-            <div className="overview-stat">
-              <span className="overview-stat-icon approved-reviews-icon">
-                <ReviewStatIcon name="approved" />
-              </span>
-              <span className="overview-stat-copy">
-                <span>Approved</span>
-                <strong>{statistics.approved}</strong>
               </span>
             </div>
 
@@ -555,18 +550,6 @@ function AdminReviews() {
                 />
               </label>
 
-              <select
-                className="review-filter"
-                aria-label="Filter reviews by status"
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-              >
-                {REVIEW_STATUSES.map((status) => (
-                  <option value={status} key={status}>
-                    {status === "All" ? "All statuses" : status}
-                  </option>
-                ))}
-              </select>
             </div>
           </section>
 
@@ -589,7 +572,7 @@ function AdminReviews() {
                 <div className="empty-icon">⌕</div>
                 <h2>No matching reviews</h2>
                 <p>
-                  Try another search term or choose a different status.
+                  Try another search term.
                 </p>
               </section>
             )}
@@ -677,23 +660,14 @@ function AdminReviews() {
                         <span className="review-label">REVIEW ID</span>
                         <strong>#{review.id.slice(0, 8).toUpperCase()}</strong>
                       </span>
-                      {currentStatus === "Hidden" ? (
-                        <span>
-                          <span className="review-label">PUBLICATION</span>
-                          <strong>Hidden from public</strong>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="admin-review-hide-button"
-                          disabled={moderatingIds.has(review.id)}
-                          onClick={() => handleHideReview(review)}
-                        >
-                          {moderatingIds.has(review.id)
-                            ? "Hiding…"
-                            : "Hide review"}
-                        </button>
-                      )}
+                      <span>
+                        <span className="review-label">PUBLICATION</span>
+                        <strong>
+                          {review.isPublic
+                            ? "Shown publicly"
+                            : "Not currently public"}
+                        </strong>
+                      </span>
                     </div>
 
                   </article>

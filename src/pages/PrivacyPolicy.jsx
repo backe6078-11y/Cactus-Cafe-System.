@@ -167,15 +167,14 @@ function PrivacyPolicy() {
               <h2>5. Customer reviews</h2>
               <p>
                 A submitted review stores your account ID and email, rating,
-                comment, moderation status, and creation time. Reviews are
-                reviewed by the café team before publication.
+                comment, publication status, and creation time. Customer
+                reviews may be displayed publicly after submission.
               </p>
               <p>
-                If approved, a separate public review record contains the
-                rating, comment, date, and the generic display name “Cactus
-                Café Customer”; the public copy does not include the review
-                document’s customer ID or email. Public reviews can be read
-                without signing in.
+                A separate public review record contains the rating, comment,
+                date, and a privacy-masked display name; it does not include
+                the review document’s customer ID or email. Public reviews can
+                be read without signing in.
               </p>
             </section>
 

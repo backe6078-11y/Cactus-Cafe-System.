@@ -343,8 +343,9 @@
 
 .reviews-overview {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 15px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 760px;
+  gap: 16px;
   margin: 0 0 29px;
 }
 
@@ -378,12 +379,6 @@
   height: 20px;
 }
 
-.admin-reviews-page .pending-reviews-icon {
-  background: #fff5e8;
-  color: #b7782e;
-}
-
-.admin-reviews-page .approved-reviews-icon,
 .admin-reviews-page .average-reviews-icon {
   background: #eaf4ed;
   color: var(--review-green);
@@ -516,19 +511,6 @@
   color: var(--review-ink);
   font: inherit;
   font-size: 12px;
-}
-
-.review-filter {
-  min-height: 42px;
-  padding: 0 12px;
-  border: 1px solid var(--review-border);
-  border-radius: 999px;
-  outline: 0;
-  background: var(--review-surface);
-  color: var(--review-muted);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
 }
 
 .admin-reviews-list {
@@ -723,29 +705,6 @@
   font-weight: 700;
 }
 
-.admin-review-hide-button {
-  align-self: center;
-  min-height: 36px;
-  padding: 0 14px;
-  border: 1px solid #a84242;
-  border-radius: 8px;
-  background: #fff;
-  color: #8d3434;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 750;
-  cursor: pointer;
-}
-
-.admin-review-hide-button:hover:not(:disabled) {
-  background: #fff3f3;
-}
-
-.admin-review-hide-button:disabled {
-  cursor: wait;
-  opacity: 0.6;
-}
-
 .admin-reviews-empty {
   display: grid;
   min-height: 350px;
@@ -848,7 +807,6 @@
 .admin-reviews-page button:focus-visible,
 .admin-reviews-page a:focus-visible,
 .admin-reviews-page input:focus-visible,
-.admin-reviews-page select:focus-visible,
 .admin-reviews-page .reviews-search:focus-within {
   outline: 3px solid var(--review-orange);
   outline-offset: 3px;
@@ -872,10 +830,6 @@
     margin-inline: -26px;
     padding-inline: 26px;
   }
-
-  .reviews-overview {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 900px) {
@@ -894,6 +848,13 @@
   .reviews-toolbar {
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+
+@media (max-width: 480px) {
+  .reviews-overview {
+    grid-template-columns: 1fr;
+    max-width: 420px;
   }
 
   .reviews-toolbar-actions {
@@ -1044,8 +1005,7 @@
     flex-direction: column;
   }
 
-  .reviews-search,
-  .review-filter {
+  .reviews-search {
     width: 100%;
   }
 

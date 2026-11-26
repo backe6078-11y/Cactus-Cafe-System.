@@ -16,6 +16,7 @@ import {
   loadAdminQrVerificationQueue,
   loadAdminQrResolutionQueue,
   loadAdminCashPaymentOrders,
+  loadAdminQrPaymentRecords,
   loadAdminTransactionHistory,
   markCashOrderPaid,
   reviewQrPaymentSubmission,
@@ -26,12 +27,22 @@ import "../styles/AdminPayments.css";
 import "../styles/AdminSidebar.css";
 
 const paymentSections = [
-  { id: "qr", label: "QR Verification", icon: "▧" },
-  { id: "qr-resolution", label: "QR Admin Resolution", icon: "✓" },
+  { id: "qr", label: "QR Verification", icon: "▧", visible: false },
+  {
+    id: "qr-resolution",
+    label: "QR Admin Resolution",
+    icon: "✓",
+    visible: false,
+  },
   { id: "cash", label: "Cash Payment Records", icon: "₱" },
-  { id: "refunds", label: "Refund Management", icon: "↩" },
+  { id: "qr-records", label: "QR Payment Records", icon: "▧" },
+  { id: "refunds", label: "Refund Management", icon: "↩", visible: false },
   { id: "history", label: "Transaction History", icon: "↗" },
 ];
+
+const visiblePaymentSections = paymentSections.filter(
+  (section) => section.visible !== false,
+);
 
 const prototypeRecords = {
   refunds: [
@@ -264,7 +275,7 @@ function TransactionHistoryCard({
 function AdminPayments() {
   const navigate = useNavigate();
   const { user, role, loading } = useAuth();
-  const [activeSection, setActiveSection] = useState("qr");
+  const [activeSection, setActiveSection] = useState("qr-records");
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [qrQueue, setQrQueue] = useState([]);
@@ -279,6 +290,9 @@ function AdminPayments() {
   const [transactionHistory, setTransactionHistory] = useState([]);
   const [transactionHistoryLoading, setTransactionHistoryLoading] = useState(true);
   const [transactionHistoryError, setTransactionHistoryError] = useState("");
+  const [qrPaymentRecords, setQrPaymentRecords] = useState([]);
+  const [qrPaymentRecordsLoading, setQrPaymentRecordsLoading] = useState(true);
+  const [qrPaymentRecordsError, setQrPaymentRecordsError] = useState("");
   const [historyFilter, setHistoryFilter] = useState("all");
   const [historySearch, setHistorySearch] = useState("");
   const [resolutionQueueLoading, setResolutionQueueLoading] = useState(true);
@@ -377,6 +391,23 @@ function AdminPayments() {
     }
   }, []);
 
+  const loadQrPaymentRecords = useCallback(async (adminId) => {
+    try {
+      setQrPaymentRecordsLoading(true);
+      setQrPaymentRecordsError("");
+      setQrPaymentRecords(await loadAdminQrPaymentRecords(adminId));
+      return true;
+    } catch (recordsError) {
+      console.error("Error loading QR payment records:", recordsError);
+      setQrPaymentRecordsError(
+        "Unable to load QR payment records. Please refresh and try again.",
+      );
+      return false;
+    } finally {
+      setQrPaymentRecordsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!loading && (!user || !["admin", "staff"].includes(role))) {
       navigate(
@@ -391,10 +422,12 @@ function AdminPayments() {
       loadQrQueue(user.uid);
       loadResolutionQueue(user.uid);
       loadCashQueue(user.uid);
+      loadQrPaymentRecords(user.uid);
       loadTransactionHistory(user.uid);
     }
   }, [
     loadCashQueue,
+    loadQrPaymentRecords,
     loadQrQueue,
     loadResolutionQueue,
     loadTransactionHistory,
@@ -826,9 +859,14 @@ function AdminPayments() {
   const isQrSection = activeSection === "qr";
   const isResolutionSection = activeSection === "qr-resolution";
   const isCashSection = activeSection === "cash";
+  const isQrRecordsSection = activeSection === "qr-records";
   const isHistorySection = activeSection === "history";
   const isLiveSection =
-    isQrSection || isResolutionSection || isCashSection || isHistorySection;
+    isQrSection
+    || isResolutionSection
+    || isCashSection
+    || isQrRecordsSection
+    || isHistorySection;
   const records = isLiveSection ? [] : prototypeRecords[activeSection] || [];
   const overviewCards = [
     {
@@ -898,7 +936,9 @@ function AdminPayments() {
           <span className="payments-brand-mark" aria-hidden="true">C</span>
           <span>
             <strong>Cactus Café</strong>
-            <small>STAFF WORKSPACE</small>
+            <small>
+              {role === "admin" ? "ADMIN WORKSPACE" : "STAFF WORKSPACE"}
+            </small>
           </span>
         </NavLink>
 
@@ -966,8 +1006,8 @@ function AdminPayments() {
                 <p className="payments-eyebrow">FINANCE OVERVIEW</p>
                 <h1>Payment Management</h1>
                 <p className="payments-intro">
-                  Review payment activity, verify QR submissions, and manage
-                  prototype refund examples in one place.
+                  Review live QR and Cash payment records alongside transaction
+                  history.
                 </p>
               </div>
               <span
@@ -980,6 +1020,8 @@ function AdminPayments() {
                     ? "Live resolution queue"
                     : isCashSection
                       ? "Live cash records"
+                      : isQrRecordsSection
+                        ? "Live QR payment records"
                       : isHistorySection
                         ? "Live transaction history"
                       : "Prototype data"}
@@ -998,6 +1040,8 @@ function AdminPayments() {
                     ? "Checkout mismatches and legacy third-rejection records can be resolved here. Verify transactions externally before marking one paid."
                     : isCashSection
                       ? "Cash payments are recorded against approved Cash orders. Mark an order paid only after collecting the full amount due."
+                      : isQrRecordsSection
+                        ? "QR payments from orders, reservations, and legacy payment records are loaded live. Provider is shown when stored; otherwise the channel is labeled QR."
                       : isHistorySection
                         ? "Approved GCash QR and Cash orders, plus standalone legacy payment records, are loaded from Firestore."
                       : "Refund Management is prototype-only sample data and is not connected to Firestore."}
@@ -1045,6 +1089,8 @@ function AdminPayments() {
                       ? "Live admin-resolution queue"
                       : isCashSection
                         ? "Live cash payment records"
+                        : isQrRecordsSection
+                          ? "Live Firestore QR payment records"
                         : isHistorySection
                           ? "Live Firestore transaction history"
                       : "Prototype records"}
@@ -1056,7 +1102,7 @@ function AdminPayments() {
                 role="tablist"
                 aria-label="Payment management sections"
               >
-                {paymentSections.map((section) => (
+                {visiblePaymentSections.map((section) => (
                   <button
                     type="button"
                     role="tab"
@@ -1090,6 +1136,8 @@ function AdminPayments() {
                           ? "Checkout QR orders marked needs review and legacy records requiring final resolution are shown."
                           : isCashSection
                             ? "Approved Cash orders and their recorded collection status."
+                              : isQrRecordsSection
+                                ? "QR orders, reservation payments, and standalone payment records from Firestore."
                             : isHistorySection
                               ? "All approved Cash and GCash QR orders plus unmatched legacy payment records."
                           : "Illustrative entries only; not connected to Firestore."}
@@ -1108,6 +1156,10 @@ function AdminPayments() {
                           ? `${cashOrders.length} ${
                               cashOrders.length === 1 ? "order" : "orders"
                             }`
+                          : isQrRecordsSection
+                            ? `${qrPaymentRecords.length} ${
+                                qrPaymentRecords.length === 1 ? "record" : "records"
+                              }`
                           : isHistorySection
                             ? `${filteredTransactionHistory.length} of ${
                                 transactionHistory.length
@@ -1127,7 +1179,9 @@ function AdminPayments() {
                             ? loadResolutionQueue(user.uid)
                             : isCashSection
                               ? loadCashQueue(user.uid)
-                              : loadTransactionHistory(user.uid)
+                              : isQrRecordsSection
+                                ? loadQrPaymentRecords(user.uid)
+                                : loadTransactionHistory(user.uid)
                       }
                       disabled={
                         isQrSection
@@ -1136,10 +1190,16 @@ function AdminPayments() {
                             ? resolutionQueueLoading
                             : isCashSection
                               ? cashQueueLoading
-                              : transactionHistoryLoading
+                              : isQrRecordsSection
+                                ? qrPaymentRecordsLoading
+                                : transactionHistoryLoading
                       }
                     >
-                      {isHistorySection ? "Refresh history" : "Refresh queue"}
+                      {isHistorySection
+                        ? "Refresh history"
+                        : isQrRecordsSection
+                          ? "Refresh records"
+                          : "Refresh queue"}
                     </button>
                   )}
                 </div>
@@ -1769,6 +1829,95 @@ function AdminPayments() {
                             </article>
                           );
                         })}
+                      </div>
+                    )}
+                  </>
+                ) : isQrRecordsSection ? (
+                  <>
+                    {qrPaymentRecordsLoading ? (
+                      <AdminLoadingSkeleton
+                        label="Loading QR payment records"
+                        compact
+                        rows={3}
+                      />
+                    ) : qrPaymentRecordsError ? (
+                      <div className="payments-queue-error" role="alert">
+                        <p>{qrPaymentRecordsError}</p>
+                        <button
+                          type="button"
+                          className="payments-refresh-button"
+                          onClick={() => loadQrPaymentRecords(user.uid)}
+                        >
+                          Try again
+                        </button>
+                      </div>
+                    ) : qrPaymentRecords.length === 0 ? (
+                      <div className="payments-empty-state">
+                        <span className="payments-empty-icon" aria-hidden="true">
+                          {activeTab?.icon}
+                        </span>
+                        <h3>No QR payment records</h3>
+                        <p>
+                          QR orders, reservation payments, and standalone QR
+                          records will appear here when saved in Firestore.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="payments-table-wrap">
+                        <table className="payments-table">
+                          <thead>
+                            <tr>
+                              <th scope="col">Order / Reservation</th>
+                              <th scope="col">Provider / Channel</th>
+                              <th scope="col">Reference</th>
+                              <th scope="col">Amount</th>
+                              <th scope="col">Status</th>
+                              <th scope="col">Date / time</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {qrPaymentRecords.map((record) => (
+                              <tr key={record.id}>
+                                <td data-label="Order / Reservation">
+                                  <strong className="payments-record-id">
+                                    {record.recordId}
+                                  </strong>
+                                  <span className="payments-record-subtitle">
+                                    {record.recordType}
+                                  </span>
+                                </td>
+                                <td data-label="Provider / Channel">
+                                  {record.provider}
+                                </td>
+                                <td data-label="Reference">
+                                  {record.paymentReference ? (
+                                    <code>{record.paymentReference}</code>
+                                  ) : (
+                                    "Unavailable"
+                                  )}
+                                </td>
+                                <td data-label="Amount" className="payments-amount">
+                                  {formatPeso(record.amount)}
+                                </td>
+                                <td data-label="Status">
+                                  <span
+                                    className={`payments-status payments-history-status ${
+                                      getTransactionStatusTone(record)
+                                    }`}
+                                  >
+                                    <span />
+                                    {getTransactionStatusLabel(
+                                      record.paymentStatus,
+                                    )}
+                                  </span>
+                                </td>
+                                <td data-label="Date / time">
+                                  {formatPaymentDate(record.timestamp)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     )}
                   </>

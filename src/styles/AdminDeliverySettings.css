@@ -10,11 +10,20 @@
   box-shadow: var(--review-shadow);
 }
 
-.delivery-settings-copy h2 {
+.delivery-settings-copy h2,
+.delivery-settings-copy h3 {
   margin: 0;
   color: var(--review-ink);
+}
+
+.delivery-settings-copy h2 {
   font-size: 22px;
   letter-spacing: -0.04em;
+}
+
+.delivery-settings-copy h3 {
+  font-size: 17px;
+  letter-spacing: -0.02em;
 }
 
 .delivery-settings-copy > p:not(.admin-reviews-eyebrow) {

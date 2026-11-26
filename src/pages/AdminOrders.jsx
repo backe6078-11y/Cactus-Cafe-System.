@@ -21,6 +21,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
+import { useAuth } from "../context/Authcontext";
 import { auth, db } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
 import { listBlockedPhones } from "../services/blockedPhoneService";
@@ -472,6 +473,7 @@ function RequestQrPaymentDetails({
 
 function AdminOrders() {
   const navigate = useNavigate();
+  const { role } = useAuth();
 
   const [orders, setOrders] = useState([]);
   const [orderRequests, setOrderRequests] = useState([]);
@@ -1760,7 +1762,9 @@ function AdminOrders() {
           <span className="admin-orders-brand-mark" aria-hidden="true">C</span>
           <span>
             <strong>Cactus Café</strong>
-            <small>STAFF WORKSPACE</small>
+            <small>
+              {role === "admin" ? "ADMIN WORKSPACE" : "STAFF WORKSPACE"}
+            </small>
           </span>
         </NavLink>
 

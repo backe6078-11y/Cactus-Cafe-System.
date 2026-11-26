@@ -1003,6 +1003,17 @@
   box-shadow: inset 0 0 0 1px var(--checkout-green);
 }
 
+.order-type-card.is-unavailable {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.order-type-card.is-unavailable:hover {
+  border-color: var(--checkout-border);
+  box-shadow: none;
+  transform: none;
+}
+
 .order-type-card input {
   position: absolute;
   opacity: 0;

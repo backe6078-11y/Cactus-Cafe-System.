@@ -13,10 +13,11 @@ const aboutContent = {
     "Whether you are catching up with a friend, getting a little work done, or taking a well-earned break, we are glad you are here.",
   ],
   owner: {
-    name: "[Add owner name]",
-    position: "[Add owner position]",
-    biography: "[Add owner biography]",
-    imageUrl: "",
+    name: "Jude Anthony D. Espallardo",
+    position: "Café Owner",
+    biography:
+      "Jude Anthony D. Espallardo founded Cactus Café with a simple vision: to create a cozy, welcoming space where good coffee, comforting food, and genuine hospitality bring people together. Whether you are dropping by for a quick morning brew, catching up with friends, or taking a quiet break from a busy day, every cup and plate is prepared with care to make you feel right at home.",
+    imageUrl: "/cactus-cafe-owner.png",
   },
   mission:
     "To offer a welcoming café experience with thoughtfully prepared food, warm drinks, and genuine hospitality.",
@@ -37,29 +38,27 @@ const aboutContent = {
     },
   ],
   location: {
-    address: "[Add Cactus Café's full street address, city, province, and postal code]",
-    landmark: "[Add a nearby landmark and a short description of how to get here]",
-    operatingHours: "[Add operating days and hours]",
+    address: "Gomez St, Isabela, Negros Occidental (6X4Q+63J)",
+    landmark:
+      "Near Isabela Public Plaza along Rizal St., Isabela, Negros Occidental — easy to reach from the town center via Gomez St and Rizal St.",
+    operatingHours: "Monday – Sunday, 8:00 AM – 7:00 PM",
     directionsUrl:
-      "https://www.google.com/maps/search/?api=1&query=Cactus+Cafe",
+      "https://www.google.com/maps/search/?api=1&query=Cactus%20Caf%C3%A9%2C%20Gomez%20St%2C%20Isabela%2C%20Negros%20Occidental%20%286X4Q%2B63J%29",
   },
   gallery: [
     {
-      imageUrl:
-        "https://images.unsplash.com/photo-1445116572660-236099ec97a0?auto=format&fit=crop&w=1200&q=85",
-      alt: "Cozy café counter with seating",
+      imageUrl: "/cactus-cafe-gallery-night.png",
+      alt: "Guests enjoying an evening at Cactus Café",
       caption: "A welcoming place to settle in",
     },
     {
-      imageUrl:
-        "https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=1200&q=85",
-      alt: "Coffee being prepared",
+      imageUrl: "/cactus-cafe-gallery-game.png",
+      alt: "A board game set up on a café table",
       caption: "A little care in every cup",
     },
     {
-      imageUrl:
-        "https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=1200&q=85",
-      alt: "Bright café interior with tables",
+      imageUrl: "/cactus-cafe-gallery-drink.png",
+      alt: "An iced drink served at Cactus Café",
       caption: "Room to share a moment",
     },
   ],
@@ -111,14 +110,16 @@ function AboutPage() {
             </div>
           </div>
           <div className="about-hero-note">
-            <span className="about-note-mark" aria-hidden="true">
-              C
-            </span>
-            <div>
+            <img
+              className="about-hero-photo"
+              src="/cactus-cafe-hero.png"
+              alt="Cactus Café's outdoor dining area with warm lights and plants"
+              decoding="async"
+            />
+            <div className="about-hero-note-badge">
               <p className="about-eyebrow">GOOD FOOD. GOOD COMPANY.</p>
               <p>Make yourself at home.</p>
             </div>
-            <span className="about-note-sun" aria-hidden="true" />
           </div>
         </section>
 
@@ -211,10 +212,7 @@ function AboutPage() {
               <p className="about-eyebrow">A GLIMPSE INSIDE</p>
               <h2 id="gallery-title">Little moments at Cactus Café.</h2>
             </div>
-            <p>
-              Replace these sample image URLs with your café photos in the
-              content section above.
-            </p>
+            <p>A few of our favorite moments at Cactus Café.</p>
           </div>
           <div className="about-gallery-grid">
             {aboutContent.gallery.map((photo) => (
@@ -282,7 +280,7 @@ function AboutPage() {
               Get Directions <span aria-hidden="true">↗</span>
             </a>
             <p className="about-location-note">
-              Update the Google Maps link above with the café's exact map pin.
+              Tap Get Directions to open Cactus Café in Google Maps.
             </p>
           </div>
         </section>

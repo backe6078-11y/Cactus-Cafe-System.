@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { signOut } from "firebase/auth";
 import { useAuth } from "../context/Authcontext";
 import { auth } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
@@ -227,6 +228,24 @@ function Register() {
     navigate(destination, { replace: true });
   };
 
+  const handleCancelEmailVerification = async () => {
+    try {
+      await signOut(auth);
+    } catch (error) {
+      logRegistrationFailure("cancel-email-verification", error);
+      throw new Error(
+        "We could not end this verification session. Please try again.",
+        { cause: error }
+      );
+    }
+
+    clearVerificationReturnTo();
+    setShowEmailOtpForUid("");
+    setPassword("");
+    setConfirmPassword("");
+    navigate("/login", { replace: true, state: null });
+  };
+
   const handleRegister = async (event) => {
     event.preventDefault();
     if (isLoading) return;
@@ -418,6 +437,7 @@ function Register() {
       <main className="register-page">
         <EmailOtpVerification
           mode="modal"
+          onClose={handleCancelEmailVerification}
           onContinue={() => {
             clearVerificationReturnTo();
             navigate(verificationReturnTo, { replace: true, state: null });

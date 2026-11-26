@@ -39,7 +39,7 @@ after(async () => {
   await testEnv.cleanup();
 });
 
-describe("Sunday delivery setting rules", () => {
+describe("delivery setting rules", () => {
   it("allows public reads of only the delivery setting document", async () => {
     const database = testEnv.unauthenticatedContext().firestore();
     await assertSucceeds(getDoc(doc(database, "cafeSettings", "delivery")));
@@ -51,11 +51,13 @@ describe("Sunday delivery setting rules", () => {
     const settingRef = doc(database, "cafeSettings", "delivery");
 
     await assertSucceeds(setDoc(settingRef, {
+      deliveryEnabled: true,
       disableSundayDelivery: false,
       updatedAt: serverTimestamp(),
       updatedBy: "admin-1",
     }));
     await assertSucceeds(updateDoc(settingRef, {
+      deliveryEnabled: false,
       disableSundayDelivery: true,
       updatedAt: serverTimestamp(),
       updatedBy: "admin-1",
@@ -66,6 +68,7 @@ describe("Sunday delivery setting rules", () => {
     const customerDatabase = testEnv.authenticatedContext("customer-1").firestore();
     const customerSettingRef = doc(customerDatabase, "cafeSettings", "delivery");
     await assertFails(setDoc(customerSettingRef, {
+      deliveryEnabled: false,
       disableSundayDelivery: true,
       updatedAt: serverTimestamp(),
       updatedBy: "customer-1",
@@ -74,7 +77,13 @@ describe("Sunday delivery setting rules", () => {
     const adminDatabase = testEnv.authenticatedContext("admin-1").firestore();
     const adminSettingRef = doc(adminDatabase, "cafeSettings", "delivery");
     await assertFails(setDoc(adminSettingRef, {
+      deliveryEnabled: "false",
       disableSundayDelivery: "true",
+      updatedAt: serverTimestamp(),
+      updatedBy: "admin-1",
+    }));
+    await assertFails(setDoc(adminSettingRef, {
+      disableSundayDelivery: false,
       updatedAt: serverTimestamp(),
       updatedBy: "admin-1",
     }));

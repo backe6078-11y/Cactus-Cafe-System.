@@ -47,6 +47,7 @@ import {
   isBarangayInDeliveryScope,
 } from "../utils/deliveryScope.js";
 import { getDeliveryFeeForBarangay } from "../utils/deliveryFees.js";
+import { isDeliveryAvailable } from "../utils/deliveryAvailability.js";
 import { getManilaDayState } from "../utils/manilaDay.js";
 import { useAuth } from "../context/Authcontext";
 import "../styles/CheckoutPage.css";
@@ -268,6 +269,7 @@ function CheckoutPage() {
   const [isGcashQrExpanded, setIsGcashQrExpanded] = useState(false);
   const [deliverySettings, setDeliverySettings] = useState({
     loaded: false,
+    deliveryEnabled: true,
     disableSundayDelivery: false,
     error: "",
   });
@@ -531,37 +533,46 @@ function CheckoutPage() {
         if (!settingsSnapshot.exists()) {
           setDeliverySettings({
             loaded: true,
+            deliveryEnabled: true,
             disableSundayDelivery: false,
             error: "",
           });
           return;
         }
 
-        const disableSundayDelivery =
-          settingsSnapshot.data().disableSundayDelivery;
-        if (typeof disableSundayDelivery !== "boolean") {
-          const error = new Error("Sunday delivery setting has an invalid value.");
-          console.error("Unable to load Sunday delivery setting:", error);
+        const settings = settingsSnapshot.data();
+        const deliveryEnabled = settings.deliveryEnabled === undefined
+          ? true
+          : settings.deliveryEnabled;
+        if (
+          typeof deliveryEnabled !== "boolean"
+          || typeof settings.disableSundayDelivery !== "boolean"
+        ) {
+          const error = new Error("A delivery setting has an invalid value.");
+          console.error("Unable to load delivery settings:", error);
           setDeliverySettings({
             loaded: true,
+            deliveryEnabled: false,
             disableSundayDelivery: false,
-            error: "We could not verify Sunday delivery availability.",
+            error: "We could not verify Delivery availability.",
           });
           return;
         }
 
         setDeliverySettings({
           loaded: true,
-          disableSundayDelivery,
+          deliveryEnabled,
+          disableSundayDelivery: settings.disableSundayDelivery,
           error: "",
         });
       },
       (error) => {
-        console.error("Unable to load Sunday delivery setting:", error);
+        console.error("Unable to load delivery settings:", error);
         setDeliverySettings({
           loaded: true,
+          deliveryEnabled: false,
           disableSundayDelivery: false,
-          error: "We could not verify Sunday delivery availability.",
+          error: "We could not verify Delivery availability.",
         });
       },
     );
@@ -826,8 +837,13 @@ function CheckoutPage() {
     : 0;
   const checkoutTotal = totalPrice + (deliveryFee || 0);
   const manilaDayState = getManilaDayState(currentTime);
-  const sundayDeliveryBlocked =
-    deliverySettings.disableSundayDelivery && manilaDayState.isSunday;
+  const deliveryUnavailable = !isDeliveryAvailable(
+    deliverySettings,
+    currentTime,
+  );
+  const deliveryOptionDisabled = !deliverySettings.loaded
+    || Boolean(deliverySettings.error)
+    || deliveryUnavailable;
 
   useEffect(() => {
     const userId = user?.uid;
@@ -961,21 +977,20 @@ function CheckoutPage() {
 
     if (orderType === "delivery") {
       if (!deliverySettings.loaded) {
-        setErrorMessage("Please wait while we check Sunday delivery availability.");
+        setErrorMessage("Please wait while we check Delivery availability.");
         return;
       }
       if (deliverySettings.error) {
         setErrorMessage(
-          "Delivery is temporarily unavailable because Sunday availability could not be verified. Takeout and Dine-in are still available.",
+          "Delivery is temporarily unavailable because its availability could not be verified. Takeout and Dine-in are still available.",
         );
         return;
       }
-      if (
-        deliverySettings.disableSundayDelivery
-        && getManilaDayState(new Date()).isSunday
-      ) {
+      if (!isDeliveryAvailable(deliverySettings, new Date())) {
         setErrorMessage(
-          "Delivery is unavailable on Sundays (Asia/Manila time). Please choose Takeout or Dine-in.",
+          deliverySettings.deliveryEnabled === false
+            ? "Delivery is disabled on all days. Please choose Takeout or Dine-in."
+            : "Delivery is unavailable on Sundays (Asia/Manila time). Please choose Takeout or Dine-in.",
         );
         return;
       }
@@ -1749,13 +1764,14 @@ function CheckoutPage() {
               <label
                 className={`order-type-card ${
                   orderType === "delivery" ? "selected" : ""
-                }`}
+                } ${deliveryOptionDisabled ? "is-unavailable" : ""}`}
               >
                 <input
                   type="radio"
                   name="orderType"
                   value="delivery"
                   checked={orderType === "delivery"}
+                  disabled={deliveryOptionDisabled}
                   onChange={(event) => {
                     handleOrderTypeChange(event.target.value);
                     setErrorMessage("");
@@ -1801,9 +1817,9 @@ function CheckoutPage() {
               </label>
             </div>
 
-            {orderType === "delivery" && !deliverySettings.loaded && (
+            {deliveryOptionDisabled && !deliverySettings.loaded && (
               <div className="delivery-day-notice" role="status">
-                Checking Sunday delivery availability...
+                Checking Delivery availability...
               </div>
             )}
             {deliverySettings.error && (
@@ -1811,6 +1827,14 @@ function CheckoutPage() {
                 {deliverySettings.error} Delivery is unavailable until it can be checked; Takeout and Dine-in remain available.
               </div>
             )}
+            {deliverySettings.loaded
+              && !deliverySettings.error
+              && deliverySettings.deliveryEnabled === false && (
+                <div className="delivery-day-notice" role="status">
+                  Delivery is disabled on all days, including Sundays. Takeout
+                  and Dine-in remain available.
+                </div>
+              )}
             {showSundayDeliveryNotice && (
               <div className="delivery-day-notice" role="status">
                 Sunday delivery is disabled. Delivery orders cannot be submitted on Sundays in Asia/Manila time. This notice appears from Saturday at 6:00 PM; Takeout and Dine-in remain available.
@@ -2452,7 +2476,7 @@ function CheckoutPage() {
                     && (
                       !deliverySettings.loaded
                       || Boolean(deliverySettings.error)
-                      || sundayDeliveryBlocked
+                      || deliveryUnavailable
                     )
                   )
                 }

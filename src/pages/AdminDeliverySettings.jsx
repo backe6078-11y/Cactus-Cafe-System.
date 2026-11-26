@@ -19,6 +19,7 @@ function AdminDeliverySettings() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
+  const [deliveryEnabled, setDeliveryEnabled] = useState(true);
   const [disableSundayDelivery, setDisableSundayDelivery] = useState(false);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -33,16 +34,23 @@ function AdminDeliverySettings() {
       doc(db, "cafeSettings", "delivery"),
       (settingSnapshot) => {
         if (!settingSnapshot.exists()) {
+          setDeliveryEnabled(true);
           setDisableSundayDelivery(false);
           setErrorMessage("");
           setSettingsLoading(false);
           return;
         }
 
-        const value = settingSnapshot.data().disableSundayDelivery;
-        if (typeof value !== "boolean") {
-          const error = new Error("Sunday delivery setting has an invalid value.");
-          console.error("Unable to load Sunday delivery setting:", error);
+        const settings = settingSnapshot.data();
+        const savedDeliveryEnabled = settings.deliveryEnabled === undefined
+          ? true
+          : settings.deliveryEnabled;
+        if (
+          typeof savedDeliveryEnabled !== "boolean"
+          || typeof settings.disableSundayDelivery !== "boolean"
+        ) {
+          const error = new Error("A delivery setting has an invalid value.");
+          console.error("Unable to load delivery settings:", error);
           setErrorMessage(
             "The saved setting is invalid. Choose a value and save to replace it.",
           );
@@ -50,12 +58,13 @@ function AdminDeliverySettings() {
           return;
         }
 
-        setDisableSundayDelivery(value);
+        setDeliveryEnabled(savedDeliveryEnabled);
+        setDisableSundayDelivery(settings.disableSundayDelivery);
         setErrorMessage("");
         setSettingsLoading(false);
       },
       (error) => {
-        console.error("Unable to load Sunday delivery setting:", error);
+        console.error("Unable to load delivery settings:", error);
         setErrorMessage(
           "Could not load the current setting. You can try saving a valid value.",
         );
@@ -74,13 +83,14 @@ function AdminDeliverySettings() {
       setErrorMessage("");
       setSuccessMessage("");
       await setDoc(doc(db, "cafeSettings", "delivery"), {
+        deliveryEnabled,
         disableSundayDelivery,
         updatedAt: serverTimestamp(),
         updatedBy: user.uid,
       });
-      setSuccessMessage("Sunday delivery setting saved.");
+      setSuccessMessage("Delivery settings saved.");
     } catch (error) {
-      console.error("Unable to save Sunday delivery setting:", error);
+      console.error("Unable to save delivery settings:", error);
       setErrorMessage("Could not save this setting. Please try again.");
     } finally {
       setSaving(false);
@@ -174,7 +184,10 @@ function AdminDeliverySettings() {
             <div className="admin-reviews-heading">
               <p className="admin-reviews-eyebrow">DELIVERY CONFIGURATION</p>
               <h1>Delivery Settings</h1>
-              <p>Manage the days customers can place delivery orders.</p>
+              <p>
+                Manage Delivery availability for every day and the Sunday
+                schedule.
+              </p>
             </div>
 
             <div className="admin-reviews-profile">
@@ -193,17 +206,38 @@ function AdminDeliverySettings() {
 
           <section
             className="delivery-settings-card"
-            aria-labelledby="sunday-delivery-title"
+            aria-labelledby="delivery-availability-title"
           >
             <div className="delivery-settings-copy">
               <p className="admin-reviews-eyebrow">ORDER AVAILABILITY</p>
-              <h2 id="sunday-delivery-title">Sunday delivery</h2>
+              <h2 id="delivery-availability-title">Delivery orders</h2>
               <p>
-                This schedule uses the Asia/Manila timezone. When disabled,
-                customers cannot submit Delivery orders on Sundays.
+                Turn Delivery off to make it unavailable on every day,
+                including Sundays.
               </p>
               <p className="delivery-settings-note">
-                Takeout and Dine-in remain available.
+                Takeout and Dine-in remain available when Delivery is off.
+              </p>
+            </div>
+
+            <label className="delivery-settings-toggle">
+              <input
+                type="checkbox"
+                checked={deliveryEnabled}
+                disabled={settingsLoading || saving}
+                onChange={(event) => {
+                  setDeliveryEnabled(event.target.checked);
+                  setSuccessMessage("");
+                }}
+              />
+              <span>Enable Delivery orders</span>
+            </label>
+
+            <div className="delivery-settings-copy">
+              <h2 id="sunday-delivery-title">Sunday schedule</h2>
+              <p>
+                This schedule uses the Asia/Manila timezone. When enabled,
+                customers cannot submit Delivery orders on Sundays.
               </p>
             </div>
 

@@ -5,6 +5,7 @@ import {
   browserSessionPersistence,
   onAuthStateChanged,
   setPersistence,
+  signOut,
 } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 
@@ -262,6 +263,24 @@ function Login() {
     }
   };
 
+  const handleCancelEmailVerification = async () => {
+    try {
+      await signOut(auth);
+    } catch (error) {
+      logLoginFailure("cancel-email-verification", error);
+      throw new Error(
+        "We could not end this verification session. Please try again.",
+        { cause: error }
+      );
+    }
+
+    clearVerificationReturnTo();
+    setShowEmailOtpForUid("");
+    setPassword("");
+    setMessage("");
+    setMessageType("");
+  };
+
   if (
     hasPendingEmailVerification
     || (authUser?.uid && showEmailOtpForUid === authUser.uid)
@@ -270,6 +289,7 @@ function Login() {
       <main className="login-page">
         <EmailOtpVerification
           mode="modal"
+          onClose={handleCancelEmailVerification}
           onContinue={() => {
             clearVerificationReturnTo();
             navigate(verificationReturnTo, { replace: true, state: null });
