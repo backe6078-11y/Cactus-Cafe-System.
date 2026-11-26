@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
@@ -10,6 +11,15 @@ import { doc, onSnapshot } from "firebase/firestore";
 
 import { auth, db } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
+import {
+  clearPendingEmailVerificationReturnTo,
+  getPendingEmailVerificationReturnTo,
+} from "../utils/emailVerificationFlow";
+
+const getSafeErrorCode = (error) =>
+  typeof error?.code === "string" && /^[a-z0-9/_-]+$/i.test(error.code)
+    ? error.code
+    : "unknown";
 
 /**
  * AuthContext
@@ -32,13 +42,24 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [roleError, setRoleError] = useState("");
 
+  const clearVerificationReturnTo = useCallback(() => {
+    setUser((currentUser) => currentUser
+      ? { ...currentUser, emailVerificationReturnTo: "" }
+      : currentUser);
+  }, []);
+
   useEffect(() => {
     let isMounted = true;
     let authCheckId = 0;
+    let lastUid = null;
     let unsubscribeProfile = null;
 
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       const currentCheckId = ++authCheckId;
+      if (lastUid && currentUser?.uid !== lastUid) {
+        clearPendingEmailVerificationReturnTo();
+      }
+      lastUid = currentUser?.uid || null;
       unsubscribeProfile?.();
       unsubscribeProfile = null;
       setLoading(true);
@@ -46,6 +67,7 @@ export function AuthProvider({ children }) {
       setRoleError("");
 
       if (!currentUser) {
+        clearPendingEmailVerificationReturnTo();
         setUser(null);
         setLoading(false);
         return;
@@ -66,8 +88,11 @@ export function AuthProvider({ children }) {
 
       unsubscribeProfile = onSnapshot(
         doc(db, "users", currentUser.uid),
+        { includeMetadataChanges: true },
         (userSnapshot) => {
           if (!isMounted || currentCheckId !== authCheckId) return;
+
+          if (userSnapshot.metadata?.fromCache) return;
 
           setLoading(false);
 
@@ -84,10 +109,34 @@ export function AuthProvider({ children }) {
               : typeof profile.name === "string"
                 ? profile.name.trim()
                 : "";
+          const verifiedEmail = typeof profile.verifiedEmail === "string"
+            ? profile.verifiedEmail.trim().toLowerCase()
+            : "";
+          const currentEmail = typeof currentUser.email === "string"
+            ? currentUser.email.trim().toLowerCase()
+            : "";
+          const emailOtpVerified = profile.emailOtpVerified === true
+            && Boolean(currentEmail)
+            && verifiedEmail === currentEmail;
+          const verificationReturnTo = emailOtpVerified
+            ? getPendingEmailVerificationReturnTo(currentUser.uid)
+            : "";
 
-          setUser({
+          if (emailOtpVerified) {
+            clearPendingEmailVerificationReturnTo();
+          }
+
+          setUser((previousUser) => ({
             uid: currentUser.uid,
             email: currentUser.email,
+            emailOtpVerified,
+            verifiedEmail,
+            emailVerificationReturnTo: emailOtpVerified
+              ? previousUser?.uid === currentUser.uid
+                && previousUser.emailVerificationReturnTo
+                ? previousUser.emailVerificationReturnTo
+                : verificationReturnTo
+              : "",
             displayName:
               typeof currentUser.displayName === "string"
                 && currentUser.displayName.trim()
@@ -100,7 +149,7 @@ export function AuthProvider({ children }) {
                 : typeof profile.photoURL === "string"
                   ? profile.photoURL
                   : "",
-          });
+          }));
 
           const userRole = getEffectiveRole(profile);
 
@@ -112,11 +161,12 @@ export function AuthProvider({ children }) {
 
           setRole(userRole);
           setRoleError("");
-          unsubscribeProfile?.();
-          unsubscribeProfile = null;
         },
         (error) => {
-          console.error("Error loading authenticated user role:", error);
+          console.error("Authenticated profile lookup failed:", {
+            stage: "profile-load",
+            code: getSafeErrorCode(error),
+          });
 
           if (isMounted && currentCheckId === authCheckId) {
             setRole(null);
@@ -135,7 +185,15 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, role, loading, roleError }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        role,
+        loading,
+        roleError,
+        clearVerificationReturnTo,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

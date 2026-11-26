@@ -1,19 +1,42 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   browserLocalPersistence,
   browserSessionPersistence,
+  onAuthStateChanged,
   setPersistence,
 } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 
 import "../styles/Login.css";
+import EmailOtpVerification from "../components/EmailOtpVerification";
 import { login, signInWithGoogle } from "../services/authService";
 import { auth, db } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
+import { useAuth } from "../context/Authcontext";
+import {
+  getPendingEmailVerificationReturnTo,
+  savePendingEmailVerificationReturnTo,
+} from "../utils/emailVerificationFlow";
+
+const logLoginFailure = (stage, error) => {
+  const code =
+    typeof error?.code === "string" && /^[a-z0-9/_-]+$/i.test(error.code)
+      ? error.code
+      : "unknown";
+  console.error("Login operation failed:", { stage, code });
+};
 
 function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const {
+    user: authUser,
+    role: authRole,
+    loading: authLoading,
+    roleError,
+    clearVerificationReturnTo,
+  } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -24,6 +47,49 @@ function Login() {
   const [messageType, setMessageType] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [showEmailOtpForUid, setShowEmailOtpForUid] = useState("");
+  const verificationReturnTo = authUser?.emailVerificationReturnTo
+    || getPendingEmailVerificationReturnTo(authUser?.uid, location.state);
+
+  const hasPendingEmailVerification = !authLoading
+    && Boolean(authUser)
+    && authRole === "customer"
+    && !roleError
+    && authUser.emailOtpVerified !== true;
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (!currentUser) setShowEmailOtpForUid("");
+    });
+    return unsubscribe;
+  }, []);
+
+  const continueCustomerLogin = (profile) => {
+    const currentUser = auth.currentUser;
+    const accountEmail = currentUser?.email?.toLowerCase();
+    const returnTo = authUser?.uid === currentUser?.uid
+      ? authUser.emailVerificationReturnTo
+        || getPendingEmailVerificationReturnTo(
+          currentUser?.uid,
+          location.state,
+        )
+      : getPendingEmailVerificationReturnTo(
+        currentUser?.uid,
+        location.state,
+      );
+    const isVerified = profile.emailOtpVerified === true
+      && typeof profile.verifiedEmail === "string"
+      && profile.verifiedEmail.toLowerCase() === accountEmail;
+
+    if (!isVerified) {
+      savePendingEmailVerificationReturnTo(currentUser?.uid, returnTo);
+      setShowEmailOtpForUid(currentUser?.uid || "");
+      return;
+    }
+
+    clearVerificationReturnTo();
+    navigate(returnTo, { replace: true, state: null });
+  };
 
   const getFriendlyErrorMessage = (errorCode) => {
     switch (errorCode) {
@@ -136,7 +202,7 @@ function Login() {
       }
 
       if (userRole === "customer") {
-        navigate("/menu", { replace: true });
+        continueCustomerLogin(userData);
         return;
       }
 
@@ -144,7 +210,7 @@ function Login() {
         "Your account does not have a valid user role. Please contact the administrator."
       );
     } catch (error) {
-      console.error("Login error:", error);
+      logLoginFailure("email-password-sign-in", error);
       showMessage(getFriendlyErrorMessage(error?.code));
     } finally {
       setIsLoading(false);
@@ -180,7 +246,7 @@ function Login() {
       }
 
       if (userRole === "customer") {
-        navigate("/menu", { replace: true });
+        continueCustomerLogin(profile);
         return;
       }
 
@@ -188,13 +254,30 @@ function Login() {
         "Your account does not have a valid customer or admin role. Please contact the administrator."
       );
     } catch (error) {
-      console.error("Google login error:", error);
+      logLoginFailure("google-sign-in", error);
       showMessage(getFriendlyErrorMessage(error?.code));
     } finally {
       setIsLoading(false);
       setIsGoogleLoading(false);
     }
   };
+
+  if (
+    hasPendingEmailVerification
+    || (authUser?.uid && showEmailOtpForUid === authUser.uid)
+  ) {
+    return (
+      <main className="login-page">
+        <EmailOtpVerification
+          mode="modal"
+          onContinue={() => {
+            clearVerificationReturnTo();
+            navigate(verificationReturnTo, { replace: true, state: null });
+          }}
+        />
+      </main>
+    );
+  }
 
   return (
     <main className="login-page">

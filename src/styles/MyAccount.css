@@ -131,6 +131,35 @@
   margin-top: 18px;
 }
 
+.account-email-verification {
+  margin-bottom: 18px;
+}
+
+.account-email-verified {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 14px;
+  border: 1px solid #bfd2b8;
+  border-radius: 999px;
+  background: #edf5e9;
+  color: #245632;
+  font-size: 14px;
+  font-weight: 750;
+}
+
+.account-email-verified span {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 50%;
+  background: #245632;
+  color: #fff;
+  font-size: 12px;
+}
+
 .account-credential-form {
   display: grid;
   gap: 18px;

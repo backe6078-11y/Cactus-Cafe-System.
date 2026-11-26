@@ -100,6 +100,17 @@
   line-height: 1.55;
 }
 
+.register-verification-note {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid #dfe8df;
+  border-radius: 12px;
+  background: #f7faf7;
+  color: #49554c;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
 .register-error {
   display: grid;
   gap: 11px;
@@ -222,10 +233,66 @@
   cursor: wait;
 }
 
+.register-password-input-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.register-password-input-wrap input {
+  padding-right: 56px;
+}
+
+.register-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #39714c;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.register-password-toggle svg {
+  width: 20px;
+  height: 20px;
+}
+
+.register-password-toggle:hover:not(:disabled) {
+  background: #edf4ee;
+  color: #245b3a;
+}
+
+.register-password-toggle:focus-visible {
+  outline: 3px solid rgba(39, 93, 59, 0.28);
+  outline-offset: 2px;
+}
+
+.register-password-toggle:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .register-name-stack {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.register-password-hint {
+  margin: -1px 0 0;
+  color: #737b75;
+  font-size: 0.73rem;
+  line-height: 1.45;
 }
 
 .register-agreements {
@@ -612,6 +679,68 @@
 
   .register-success-modal {
     padding: 28px 19px 22px;
+  }
+}
+
+@media (min-width: 768px) {
+  .register-page {
+    place-items: start center;
+  }
+
+  .register-card {
+    width: min(100%, 920px);
+    padding: 42px clamp(28px, 4.2vw, 58px) 40px;
+  }
+
+  .register-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 20px 24px;
+  }
+
+  .register-name-stack {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) minmax(112px, 0.48fr) minmax(0, 1fr);
+    gap: 18px;
+  }
+
+  .register-email-group,
+  .register-agreements,
+  .register-submit {
+    grid-column: 1 / -1;
+  }
+
+  .register-privacy-notice {
+    padding: 12px 14px;
+    border: 1px solid #e3ebe3;
+    border-radius: 10px;
+    background: #fff;
+    color: #556057;
+    font-size: 0.75rem;
+    line-height: 1.55;
+  }
+
+  .register-privacy-notice a {
+    color: #28734a;
+    font-weight: 750;
+    text-underline-offset: 3px;
+  }
+
+  .register-submit {
+    width: min(100%, 360px);
+    justify-self: center;
+  }
+
+  .register-divider {
+    width: min(100%, 360px);
+    margin: 16px auto 12px;
+  }
+
+  .register-google-button {
+    width: min(100%, 360px);
+    margin: 0 auto;
   }
 }
 

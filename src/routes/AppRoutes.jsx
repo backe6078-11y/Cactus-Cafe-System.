@@ -4,7 +4,9 @@ import {
   Routes,
   Route,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
+import { useEffect } from "react";
 
 import HomePage from "../pages/HomePage";
 import MenuPage from "../pages/MenuPage";
@@ -30,6 +32,10 @@ import AdminMenu from "../pages/AdminMenu";
 import AdminUsers from "../pages/AdminUsers";
 import AdminPayments from "../pages/AdminPayments";
 import AdminDeliverySettings from "../pages/AdminDeliverySettings";
+import {
+  getSafeCustomerReturnTo,
+  savePendingEmailVerificationReturnTo,
+} from "../utils/emailVerificationFlow";
 
 const getWorkspaceHome = (role) => (
   role === "admin"
@@ -85,6 +91,26 @@ function HomeRoute() {
   return <HomePage />;
 }
 
+function EmailVerificationRedirect({ user, returnTo }) {
+  const navigate = useNavigate();
+  const safeReturnTo = getSafeCustomerReturnTo(returnTo);
+
+  useEffect(() => {
+    savePendingEmailVerificationReturnTo(user.uid, safeReturnTo);
+    navigate("/register", {
+      replace: true,
+      state: {
+        emailVerification: {
+          uid: user.uid,
+          returnTo: safeReturnTo,
+        },
+      },
+    });
+  }, [navigate, safeReturnTo, user.uid]);
+
+  return null;
+}
+
 /**
  * AppRoutes Component
  * 
@@ -100,9 +126,35 @@ function HomeRoute() {
  */
 function AppRoutesContent() {
   const location = useLocation();
+  const {
+    user,
+    role,
+    loading: authLoading,
+    roleError,
+  } = useAuth();
   const isAuthPage = ["/login", "/log%20in", "/register"].includes(
     location.pathname,
   );
+  const emailVerificationExemptPaths = [
+    "/",
+    "/about",
+    "/login",
+    "/log%20in",
+    "/register",
+    "/terms",
+    "/privacy",
+    "/my-account",
+  ];
+  const isEmailVerificationExempt =
+    emailVerificationExemptPaths.includes(location.pathname);
+  const waitingForProfile = authLoading && !isEmailVerificationExempt;
+  const mustVerifyEmail = !authLoading
+    && Boolean(user)
+    && !isEmailVerificationExempt
+    && (
+      (role === "customer" && user.emailOtpVerified !== true)
+      || (!role && Boolean(roleError))
+    );
   const hasAdminSidebar = [
     "/admin",
     "/admin/dashboard",
@@ -116,10 +168,18 @@ function AppRoutesContent() {
     "/admin/users",
   ].includes(location.pathname);
 
+  if (waitingForProfile) return null;
+
   return (
     <>
       {!isAuthPage && !hasAdminSidebar && <Navigation />}
 
+      {mustVerifyEmail ? (
+        <EmailVerificationRedirect
+          user={user}
+          returnTo={`${location.pathname}${location.search}${location.hash}`}
+        />
+      ) : (
       <Routes>
         <Route path="/" element={<HomeRoute />} />
         <Route path="/menu" element={<MenuPage />} />
@@ -210,6 +270,7 @@ function AppRoutesContent() {
           }
         />
       </Routes>
+      )}
     </>
   );
 }

@@ -389,6 +389,54 @@ describe("user access", () => {
     );
   });
 
+  it("allows customers to read server-managed email verification fields", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(
+        doc(context.firestore(), "users/customer-1"),
+        {
+          emailOtpVerified: true,
+          emailOtpVerifiedAt: Timestamp.fromMillis(1000),
+          verifiedEmail: "customer@example.test",
+        },
+        { merge: true },
+      );
+    });
+
+    const db = testEnv.authenticatedContext("customer-1").firestore();
+    const profile = await assertSucceeds(getDoc(doc(db, "users/customer-1")));
+    assert.equal(profile.data().emailOtpVerified, true);
+    assert.equal(profile.data().verifiedEmail, "customer@example.test");
+  });
+
+  it("blocks clients from setting email verification fields or accessing OTP documents", async () => {
+    const db = testEnv.authenticatedContext("customer-1").firestore();
+
+    await assertFails(
+      setDoc(doc(db, "users/customer-3"), {
+        role: "customer",
+        email: "customer3@example.test",
+        emailOtpVerified: true,
+        emailOtpVerifiedAt: serverTimestamp(),
+        verifiedEmail: "customer3@example.test",
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(db, "users/customer-1"), {
+        emailOtpVerified: true,
+        emailOtpVerifiedAt: serverTimestamp(),
+        verifiedEmail: "customer@example.test",
+      }),
+    );
+    await assertFails(
+      getDoc(doc(db, "emailVerificationOtps/customer-1")),
+    );
+    await assertFails(
+      setDoc(doc(db, "emailVerificationOtps/customer-1"), {
+        codeHash: "tampered",
+      }),
+    );
+  });
+
   it("preserves access for legacy administrators with only the isAdmin flag", async () => {
     await testEnv.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore(), "users/legacy-admin"), {

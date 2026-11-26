@@ -14,6 +14,7 @@ import {
 import IsabelaDeliveryMap from "../components/IsabelaDeliveryMap";
 import { useAuth } from "../context/Authcontext";
 import { addEmailPasswordLogin } from "../services/authService";
+import EmailOtpVerification from "../components/EmailOtpVerification";
 import { saveCustomerProfileWithPhone } from "../services/phoneRegistryService.js";
 import { auth, db } from "../services/firebase";
 import {
@@ -309,6 +310,9 @@ function MyAccount() {
   const accountDisplayName = authDisplayName || profileDisplayName;
   const accountEmail =
     authenticatedUser?.email || user?.email || "Email unavailable";
+  const isCurrentEmailVerified = profileDocument?.emailOtpVerified === true
+    && typeof profileDocument.verifiedEmail === "string"
+    && profileDocument.verifiedEmail.toLowerCase() === accountEmail.toLowerCase();
   const hasGoogleProvider = authenticatedUser?.providerData.some(
     (provider) => provider.providerId === "google.com"
   );
@@ -664,6 +668,39 @@ function MyAccount() {
           </section>
         ) : (
           <>
+          <section
+            className="account-card account-email-verification"
+            aria-labelledby="email-verification-title"
+          >
+            <div className="account-card-heading">
+              <span className="account-section-mark" aria-hidden="true">
+                00
+              </span>
+              <div>
+                <h2 id="email-verification-title">
+                  {isCurrentEmailVerified
+                    ? "Gmail verification"
+                    : "Verify Gmail with 6-Digit Code"}
+                </h2>
+                <p>Confirm that you can receive messages at your account email.</p>
+              </div>
+            </div>
+            {isCurrentEmailVerified ? (
+              <p className="account-email-verified" role="status">
+                <span aria-hidden="true">✓</span> Gmail Verified
+              </p>
+            ) : (
+              <EmailOtpVerification
+                onVerified={() => {
+                  setProfileDocument((profile) => ({
+                    ...profile,
+                    emailOtpVerified: true,
+                    verifiedEmail: accountEmail,
+                  }));
+                }}
+              />
+            )}
+          </section>
           <form className="account-form" onSubmit={handleSubmit} noValidate>
             <section className="account-card" aria-labelledby="personal-title">
               <div className="account-card-heading">

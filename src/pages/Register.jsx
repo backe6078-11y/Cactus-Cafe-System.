@@ -1,9 +1,13 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { signOut } from "firebase/auth";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/Authcontext";
 import { auth } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
+import EmailOtpVerification from "../components/EmailOtpVerification";
+import {
+  getPendingEmailVerificationReturnTo,
+  savePendingEmailVerificationReturnTo,
+} from "../utils/emailVerificationFlow";
 
 import {
   registerCustomer,
@@ -11,6 +15,14 @@ import {
   retryCustomerProfile,
 } from "../services/authService";
 import "../styles/Register.css";
+
+const logRegistrationFailure = (stage, error) => {
+  const code =
+    typeof error?.code === "string" && /^[a-z0-9/_-]+$/i.test(error.code)
+      ? error.code
+      : "unknown";
+  console.error("Registration operation failed:", { stage, code });
+};
 
 const getRegistrationErrorMessage = (error) => {
   switch (error?.code) {
@@ -48,15 +60,57 @@ const getRegistrationErrorMessage = (error) => {
   }
 };
 
+function PasswordVisibilityIcon({ visible }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      fill="none"
+    >
+      <path
+        d="M2.5 12s3.4-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.4 6.5-9.5 6.5S2.5 12 2.5 12Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <circle
+        cx="12"
+        cy="12"
+        r="3"
+        stroke="currentColor"
+        strokeWidth="1.7"
+      />
+      {visible && (
+        <path
+          d="m4 4 16 16"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        />
+      )}
+    </svg>
+  );
+}
+
 function Register() {
   const navigate = useNavigate();
-  const { user, role, roleError } = useAuth();
+  const location = useLocation();
+  const {
+    user,
+    role,
+    loading: authLoading,
+    roleError,
+    clearVerificationReturnTo,
+  } = useAuth();
   const [firstName, setFirstName] = useState("");
   const [middleInitial, setMiddleInitial] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [agreementErrors, setAgreementErrors] = useState({
@@ -69,8 +123,10 @@ function Register() {
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [canRetryProfile, setCanRetryProfile] = useState(false);
   const [canRetryGoogleProfile, setCanRetryGoogleProfile] = useState(false);
-  const [showRegistrationSuccess, setShowRegistrationSuccess] = useState(false);
-  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [showEmailOtpForUid, setShowEmailOtpForUid] = useState("");
+  const activeAuthUid = user?.uid || auth.currentUser?.uid;
+  const verificationReturnTo = user?.emailVerificationReturnTo
+    || getPendingEmailVerificationReturnTo(activeAuthUid, location.state);
   const showProfileRetry =
     canRetryProfile || Boolean(user && !role && roleError);
   const googleDisplayName = auth.currentUser?.providerData.some(
@@ -78,6 +134,43 @@ function Register() {
   )
     ? auth.currentUser.displayName?.trim() || ""
     : "";
+
+  const shouldShowEmailOtp = (
+    Boolean(activeAuthUid) && showEmailOtpForUid === activeAuthUid
+  ) || (
+    !authLoading
+    && Boolean(user)
+    && role === "customer"
+    && !roleError
+    && user.emailOtpVerified !== true
+  );
+
+  useEffect(() => {
+    if (
+      !authLoading
+      && user
+      && role === "customer"
+      && !roleError
+      && user.emailOtpVerified === true
+      && !(
+        activeAuthUid
+        && showEmailOtpForUid === activeAuthUid
+      )
+    ) {
+      navigate(verificationReturnTo, { replace: true, state: null });
+      clearVerificationReturnTo();
+    }
+  }, [
+    authLoading,
+    navigate,
+    role,
+    roleError,
+    user,
+    activeAuthUid,
+    showEmailOtpForUid,
+    clearVerificationReturnTo,
+    verificationReturnTo,
+  ]);
 
   const validateAgreements = () => {
     const errors = {
@@ -114,6 +207,21 @@ function Register() {
         "Your existing account profile has an unrecognized role and was not changed. Please contact support."
       );
       return;
+    }
+
+    if (getEffectiveRole(profile) === "customer") {
+      const accountEmail = auth.currentUser?.email?.toLowerCase();
+      const isVerified = profile.emailOtpVerified === true
+        && typeof profile.verifiedEmail === "string"
+        && profile.verifiedEmail.toLowerCase() === accountEmail;
+      if (!isVerified) {
+        savePendingEmailVerificationReturnTo(
+          auth.currentUser?.uid,
+          verificationReturnTo,
+        );
+        setShowEmailOtpForUid(auth.currentUser?.uid || "");
+        return;
+      }
     }
 
     navigate(destination, { replace: true });
@@ -184,38 +292,14 @@ function Register() {
         password,
         consent
       );
-      if (getEffectiveRole(profile) === "customer") {
-        setShowRegistrationSuccess(true);
-      } else {
-        continueWithProfile(profile);
-      }
+      continueWithProfile(profile);
     } catch (error) {
-      console.error("Registration error:", error);
+      logRegistrationFailure("customer-registration", error);
       setErrorMessage(getRegistrationErrorMessage(error));
       setCanRetryProfile(error?.code === "profile/create-failed");
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleLoginNow = async () => {
-    if (isSigningOut) return;
-
-    try {
-      setIsSigningOut(true);
-      await signOut(auth);
-      navigate("/login", { replace: true });
-    } catch (error) {
-      console.error("Sign-out after registration failed:", error);
-      setErrorMessage(
-        "Your account was created, but we couldn't sign you out. Please try again."
-      );
-      setIsSigningOut(false);
-    }
-  };
-
-  const handleMaybeLater = () => {
-    navigate("/login", { replace: true });
   };
 
   const handleGoogleRegister = async () => {
@@ -243,7 +327,7 @@ function Register() {
 
       continueWithProfile(profile);
     } catch (error) {
-      console.error("Google registration error:", error);
+      logRegistrationFailure("google-registration", error);
       setErrorMessage(getRegistrationErrorMessage(error));
       setCanRetryGoogleProfile(error?.code === "profile/create-failed");
     } finally {
@@ -309,7 +393,7 @@ function Register() {
       setCanRetryGoogleProfile(false);
       continueWithProfile(profile);
     } catch (error) {
-      console.error("Customer profile recovery error:", error);
+      logRegistrationFailure("profile-recovery", error);
       setErrorMessage(getRegistrationErrorMessage(error));
       setCanRetryProfile(error?.code === "profile/create-failed");
       setCanRetryGoogleProfile(
@@ -320,6 +404,28 @@ function Register() {
       setIsGoogleLoading(false);
     }
   };
+
+  if (authLoading) {
+    return (
+      <main className="register-page" role="status" aria-busy="true">
+        <p>Checking your account...</p>
+      </main>
+    );
+  }
+
+  if (shouldShowEmailOtp) {
+    return (
+      <main className="register-page">
+        <EmailOtpVerification
+          mode="modal"
+          onContinue={() => {
+            clearVerificationReturnTo();
+            navigate(verificationReturnTo, { replace: true, state: null });
+          }}
+        />
+      </main>
+    );
+  }
 
   return (
     <main className="register-page">
@@ -429,7 +535,7 @@ function Register() {
             </div>
           </div>
 
-          <div className="register-form-group">
+          <div className="register-form-group register-email-group">
             <label htmlFor="register-email">Email</label>
             <input
               id="register-email"
@@ -444,40 +550,78 @@ function Register() {
               disabled={isLoading}
               required
             />
+            <p className="register-verification-note" role="note">
+              Once you create your account, we’ll send a 6-digit verification
+              code to the Gmail address you provide. Enter the code to verify
+              your email.
+            </p>
           </div>
 
           <div className="register-form-group">
             <label htmlFor="register-password">Password</label>
-            <input
-              id="register-password"
-              name="password"
-              type="password"
-              autoComplete="new-password"
-              minLength={6}
-              placeholder="At least 6 characters"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              disabled={isLoading}
-              required
-            />
+            <div className="register-password-input-wrap">
+              <input
+                id="register-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                minLength={6}
+                placeholder="At least 6 characters"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                aria-describedby="register-password-hint"
+                disabled={isLoading}
+                required
+              />
+              <button
+                type="button"
+                className="register-password-toggle"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                disabled={isLoading}
+              >
+                <PasswordVisibilityIcon visible={showPassword} />
+              </button>
+            </div>
+            <p className="register-password-hint" id="register-password-hint">
+              Use at least 6 characters for your password. A longer password is
+              even stronger.
+            </p>
           </div>
 
           <div className="register-form-group">
             <label htmlFor="register-confirm-password">
               Confirm Password
             </label>
-            <input
-              id="register-confirm-password"
-              name="confirmPassword"
-              type="password"
-              autoComplete="new-password"
-              minLength={6}
-              placeholder="Enter your password again"
-              value={confirmPassword}
-              onChange={(event) => setConfirmPassword(event.target.value)}
-              disabled={isLoading}
-              required
-            />
+            <div className="register-password-input-wrap">
+              <input
+                id="register-confirm-password"
+                name="confirmPassword"
+                type={showConfirmPassword ? "text" : "password"}
+                autoComplete="new-password"
+                minLength={6}
+                placeholder="Enter your password again"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                disabled={isLoading}
+                required
+              />
+              <button
+                type="button"
+                className="register-password-toggle"
+                onClick={() => setShowConfirmPassword((visible) => !visible)}
+                aria-label={
+                  showConfirmPassword
+                    ? "Hide confirm password"
+                    : "Show confirm password"
+                }
+                aria-pressed={showConfirmPassword}
+                disabled={isLoading}
+              >
+                <PasswordVisibilityIcon visible={showConfirmPassword} />
+              </button>
+            </div>
           </div>
 
           <div className="register-agreements">
@@ -634,61 +778,6 @@ function Register() {
         </p>
       </section>
 
-      {showRegistrationSuccess && (
-        <div className="register-success-backdrop">
-          <section
-            className="register-success-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="register-success-title"
-            aria-describedby="register-success-message"
-          >
-            <div className="register-success-icon" aria-hidden="true">
-              <svg viewBox="0 0 48 48" focusable="false">
-                <path d="M24 4a20 20 0 1 0 0 40 20 20 0 0 0 0-40Zm-2.2 29.1-9-9 3.4-3.4 5.6 5.6 12-12 3.4 3.4-15.4 15.4Z" />
-              </svg>
-            </div>
-            <h2 id="register-success-title">
-              Account Created Successfully!
-            </h2>
-            <p id="register-success-message">
-              Welcome to Cactus Café! Your account has been successfully
-              created.
-            </p>
-            <p className="register-success-question">
-              Would you like to log in now?
-            </p>
-            {errorMessage && (
-              <div className="register-error" role="alert" aria-live="polite">
-                <div className="register-error-copy">
-                  <span className="register-error-symbol" aria-hidden="true">
-                    !
-                  </span>
-                  <span>{errorMessage}</span>
-                </div>
-              </div>
-            )}
-            <div className="register-success-actions">
-              <button
-                type="button"
-                className="register-success-primary"
-                onClick={handleLoginNow}
-                disabled={isSigningOut}
-              >
-                {isSigningOut ? "Signing out..." : "Log In Now"}
-              </button>
-              <button
-                type="button"
-                className="register-success-secondary"
-                onClick={handleMaybeLater}
-                disabled={isSigningOut}
-              >
-                Maybe Later
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
     </main>
   );
 }

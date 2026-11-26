@@ -1991,6 +1991,10 @@ service cloud.firestore {
       }
     }
 
+    match /emailVerificationOtps/{uid} {
+      allow read, write: if false;
+    }
+
     match /users/{userId} {
       allow read: if request.auth != null
         && (request.auth.uid == userId
@@ -1999,11 +2003,22 @@ service cloud.firestore {
       allow create: if request.auth != null
         && request.auth.uid == userId
         && request.resource.data.role == "customer"
+        && !request.resource.data.keys().hasAny([
+          "emailOtpVerified",
+          "emailOtpVerifiedAt",
+          "verifiedEmail"
+        ])
         && validUserPhoneCreate(request.resource.data);
 
       allow update: if signedIn()
         && (request.auth.uid == userId || isAdmin())
         && request.resource.data.role == resource.data.role
+        && !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny([
+            "emailOtpVerified",
+            "emailOtpVerifiedAt",
+            "verifiedEmail"
+          ])
         && validOptionalUserPhone(request.resource.data, userId)
         && validUserPhoneUpdate()
         && validChangedDeliveryLocation();
