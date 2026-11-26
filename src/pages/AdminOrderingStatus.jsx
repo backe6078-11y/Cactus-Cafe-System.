@@ -295,7 +295,7 @@ function AdminOrderingStatus() {
               </span>
               <span className="admin-reviews-profile-copy">
                 <strong>{profileName}</strong>
-                <small>Administrator</small>
+                <small>Staff</small>
               </span>
             </div>
           </header>

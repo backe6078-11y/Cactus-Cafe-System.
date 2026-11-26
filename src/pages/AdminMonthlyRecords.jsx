@@ -350,7 +350,7 @@ function AdminMonthlyRecords() {
               </span>
               <span className="admin-reviews-profile-copy">
                 <strong>{auth.currentUser?.displayName || "Cafe Admin"}</strong>
-                <small>Administrator</small>
+                <small>Staff</small>
               </span>
             </div>
           </header>

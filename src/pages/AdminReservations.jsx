@@ -585,7 +585,7 @@ function AdminReservations() {
                 <strong>
                   {auth.currentUser?.displayName || "Cafe Admin"}
                 </strong>
-                <small>Administrator</small>
+                <small>Staff</small>
               </span>
             </div>
           </header>
