@@ -72,6 +72,26 @@ function validateMenuItem(menuItem) {
     throw new Error("Menu item price or availability is invalid.");
   }
 
+  if (Object.hasOwn(menuItem, "imagePosition")) {
+    const position = menuItem.imagePosition;
+    if (
+      !position
+      || typeof position !== "object"
+      || Array.isArray(position)
+      || Object.keys(position).length !== 2
+      || !Object.hasOwn(position, "x")
+      || !Object.hasOwn(position, "y")
+      || ["x", "y"].some((axis) => (
+        typeof position[axis] !== "number"
+        || !Number.isFinite(position[axis])
+        || position[axis] < 0
+        || position[axis] > 100
+      ))
+    ) {
+      throw new Error("Menu item image position is invalid.");
+    }
+  }
+
   if (Object.hasOwn(menuItem, "sizes")) {
     const sizes = menuItem.sizes;
     if (

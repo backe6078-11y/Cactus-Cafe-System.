@@ -595,7 +595,12 @@ function AdminReservations() {
           ) : (
             <>
           <section className="reservations-overview">
-            <div className="overview-stat">
+            <button
+              type="button"
+              className={`overview-stat overview-stat-button${statusFilter === "All" ? " is-active" : ""}`}
+              aria-pressed={statusFilter === "All"}
+              onClick={() => setStatusFilter("All")}
+            >
               <span
                 className="overview-stat-icon total-reservations-icon"
                 aria-hidden="true"
@@ -606,9 +611,14 @@ function AdminReservations() {
                 <span>Total Reservations</span>
                 <strong>{statistics.total}</strong>
               </span>
-            </div>
+            </button>
 
-            <div className="overview-stat">
+            <button
+              type="button"
+              className={`overview-stat overview-stat-button${statusFilter === "Pending" ? " is-active" : ""}`}
+              aria-pressed={statusFilter === "Pending"}
+              onClick={() => setStatusFilter("Pending")}
+            >
               <span
                 className="overview-stat-icon pending-reservations-icon"
                 aria-hidden="true"
@@ -619,9 +629,14 @@ function AdminReservations() {
                 <span>Pending</span>
                 <strong>{statistics.pending}</strong>
               </span>
-            </div>
+            </button>
 
-            <div className="overview-stat">
+            <button
+              type="button"
+              className={`overview-stat overview-stat-button${statusFilter === "Confirmed" ? " is-active" : ""}`}
+              aria-pressed={statusFilter === "Confirmed"}
+              onClick={() => setStatusFilter("Confirmed")}
+            >
               <span
                 className="overview-stat-icon confirmed-reservations-icon"
                 aria-hidden="true"
@@ -632,9 +647,14 @@ function AdminReservations() {
                 <span>Confirmed</span>
                 <strong>{statistics.confirmed}</strong>
               </span>
-            </div>
+            </button>
 
-            <div className="overview-stat">
+            <button
+              type="button"
+              className={`overview-stat overview-stat-button${statusFilter === "Completed" ? " is-active" : ""}`}
+              aria-pressed={statusFilter === "Completed"}
+              onClick={() => setStatusFilter("Completed")}
+            >
               <span
                 className="overview-stat-icon completed-reservations-icon"
                 aria-hidden="true"
@@ -645,7 +665,7 @@ function AdminReservations() {
                 <span>Completed</span>
                 <strong>{statistics.completed}</strong>
               </span>
-            </div>
+            </button>
           </section>
 
           {notice && (

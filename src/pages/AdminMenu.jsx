@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   collection,
   doc,
@@ -21,6 +21,14 @@ import "../styles/AdminSidebar.css";
 
 const menuWriteService = createMenuWriteService(db);
 const drinkSizes = ["8oz", "12oz", "16oz"];
+const MAX_MENU_IMAGE_FILE_SIZE = 5 * 1024 * 1024;
+const MAX_MENU_IMAGE_DATA_URL_LENGTH = 850000;
+const DEFAULT_IMAGE_POSITION = Object.freeze({ x: 50, y: 50 });
+const ALLOWED_MENU_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
 const isSizeVariantCategory = (value) => (
   ["soda", "milktea"].includes(
     String(value || "").trim().toLowerCase().replace(/\s+/g, ""),
@@ -32,6 +40,127 @@ const formatPrice = (price) =>
     style: "currency",
     currency: "PHP",
   }).format(Number(price) || 0);
+
+const formatFileSize = (size) => (
+  size >= 1024 * 1024
+    ? `${(size / (1024 * 1024)).toFixed(2)} MB`
+    : `${Math.max(1, Math.round(size / 1024))} KB`
+);
+
+const clampImagePositionValue = (value) => (
+  typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(100, value))
+    : 50
+);
+
+const normalizeImagePosition = (position) => ({
+  x: clampImagePositionValue(position?.x),
+  y: clampImagePositionValue(position?.y),
+});
+
+const compressMenuImage = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+
+  reader.onerror = () => reject(
+    reader.error || new Error("Unable to read the selected image."),
+  );
+  reader.onload = () => {
+    if (typeof reader.result !== "string") {
+      reject(new Error("Unable to read the selected image."));
+      return;
+    }
+
+    const image = new Image();
+    image.onerror = () => reject(new Error("The selected file is not a readable image."));
+    image.onload = () => {
+      try {
+        if (!image.naturalWidth || !image.naturalHeight) {
+          throw new Error("The selected file is not a readable image.");
+        }
+
+        const scale = Math.min(
+          1,
+          800 / image.naturalWidth,
+          800 / image.naturalHeight,
+        );
+        let width = Math.max(1, Math.round(image.naturalWidth * scale));
+        let height = Math.max(1, Math.round(image.naturalHeight * scale));
+
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext("2d");
+          if (!context) {
+            throw new Error("Image processing is unavailable in this browser.");
+          }
+
+          context.fillStyle = "#fff";
+          context.fillRect(0, 0, width, height);
+          context.drawImage(image, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+          if (dataUrl.length <= MAX_MENU_IMAGE_DATA_URL_LENGTH) {
+            resolve(dataUrl);
+            return;
+          }
+
+          width = Math.max(1, Math.floor(width * 0.8));
+          height = Math.max(1, Math.floor(height * 0.8));
+        }
+
+        reject(new Error("The optimized image is too large to save. Please choose another photo."));
+      } catch (processingError) {
+        reject(processingError);
+      }
+    };
+    image.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+const MenuCardImage = ({ item, imageFitMode, onPreview }) => {
+  const [imageFailed, setImageFailed] = useState(false);
+  const imageUrl = typeof item.imageUrl === "string" ? item.imageUrl.trim() : "";
+  const imagePosition = normalizeImagePosition(item.imagePosition);
+
+  return (
+    <button
+      type="button"
+      className="menu-card-image"
+      disabled={!imageUrl || imageFailed}
+      aria-label={`View full photo of ${item.name || "menu item"}`}
+      aria-haspopup="dialog"
+      onClick={() => onPreview({ ...item, imageUrl })}
+    >
+      {imageUrl && !imageFailed ? (
+        <img
+          className={imageFitMode === "cover" ? "fill-frame" : "fit-full-photo"}
+          src={imageUrl}
+          alt=""
+          style={imageFitMode === "cover" ? {
+            objectPosition: `${imagePosition.x}% ${imagePosition.y}%`,
+          } : undefined}
+          onError={() => setImageFailed(true)}
+        />
+      ) : (
+        <span className="menu-card-image-fallback">
+          <span aria-hidden="true">☕</span>
+          <small>{imageUrl ? "Image unavailable" : "No image added"}</small>
+        </span>
+      )}
+
+      <span className="menu-card-badges">
+        {item.featured && <span className="featured-badge">Featured</span>}
+        {item.popular && <span className="popular-badge">Popular</span>}
+      </span>
+      {imageUrl && !imageFailed && (
+        <span className="menu-card-preview-pill" aria-hidden="true">
+          View full photo
+        </span>
+      )}
+    </button>
+  );
+};
 
 function AdminMenu() {
   const navigate = useNavigate();
@@ -63,6 +192,13 @@ function AdminMenu() {
     "16oz": "",
   });
   const [imageUrl, setImageUrl] = useState("");
+  const [imagePosition, setImagePosition] = useState(DEFAULT_IMAGE_POSITION);
+  const [isAdjustingImagePosition, setIsAdjustingImagePosition] = useState(false);
+  const [selectedImageFile, setSelectedImageFile] = useState(null);
+  const [localImagePreviewUrl, setLocalImagePreviewUrl] = useState("");
+  const [imageProcessing, setImageProcessing] = useState(false);
+  const [imageError, setImageError] = useState("");
+  const [imagePreviewFailed, setImagePreviewFailed] = useState(false);
   const [featured, setFeatured] = useState(false);
   const [popular, setPopular] = useState(false);
   const [available, setAvailable] = useState(true);
@@ -70,11 +206,37 @@ function AdminMenu() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [selectedAvailability, setSelectedAvailability] = useState("all");
+  const [imageFitMode, setImageFitMode] = useState("contain");
+  const [previewItem, setPreviewItem] = useState(null);
+  const [previewImageFailed, setPreviewImageFailed] = useState(false);
+  const imagePreviewDialogRef = useRef(null);
+  const imageFileInputRef = useRef(null);
+  const imagePositionPreviewRef = useRef(null);
+  const localImagePreviewUrlRef = useRef("");
+  const imageProcessingGenerationRef = useRef(0);
   const menuWritesLocked = migrationStatusError
     || (
       migrationState !== "ready"
       && !(migrationState === "migrating" && migrationOperatorEnabled)
     );
+
+  useEffect(() => {
+    const dialog = imagePreviewDialogRef.current;
+    if (!dialog) return;
+
+    if (previewItem && !dialog.open) {
+      dialog.showModal();
+    } else if (!previewItem && dialog.open) {
+      dialog.close();
+    }
+  }, [previewItem]);
+
+  useEffect(() => () => {
+    imageProcessingGenerationRef.current += 1;
+    if (localImagePreviewUrlRef.current) {
+      URL.revokeObjectURL(localImagePreviewUrlRef.current);
+    }
+  }, []);
 
   const loadMenuItems = useCallback(async () => {
     try {
@@ -84,10 +246,14 @@ function AdminMenu() {
         collection(db, "menuItems")
       );
 
-      const items = snapshot.docs.map((menuDoc) => ({
-        id: menuDoc.id,
-        ...menuDoc.data(),
-      }));
+      const items = snapshot.docs.map((menuDoc) => {
+        const item = menuDoc.data();
+        return {
+          id: menuDoc.id,
+          ...item,
+          imagePosition: normalizeImagePosition(item.imagePosition),
+        };
+      });
 
       setMenuItems(items);
     } catch (error) {
@@ -174,6 +340,20 @@ function AdminMenu() {
     return ["All", ...uniqueCategories];
   }, [menuItems]);
 
+  const categoryCounts = useMemo(() => {
+    const counts = new Map();
+    menuItems.forEach((item) => {
+      const normalizedCategory = item.category?.trim().toLowerCase();
+      if (normalizedCategory) {
+        counts.set(
+          normalizedCategory,
+          (counts.get(normalizedCategory) || 0) + 1,
+        );
+      }
+    });
+    return counts;
+  }, [menuItems]);
+
   const visibleItems = useMemo(() => {
     const normalizedSearch = searchTerm.toLowerCase().trim();
 
@@ -198,7 +378,8 @@ function AdminMenu() {
       const matchesAvailability =
         selectedAvailability === "all" ||
         (selectedAvailability === "available" && isAvailable) ||
-        (selectedAvailability === "unavailable" && !isAvailable);
+        (selectedAvailability === "unavailable" && !isAvailable) ||
+        (selectedAvailability === "featured" && item.featured === true);
 
       return matchesCategory && matchesSearch && matchesAvailability;
     });
@@ -211,6 +392,11 @@ function AdminMenu() {
   const featuredCount = menuItems.filter(
     (item) => item.featured === true,
   ).length;
+
+  const selectStatFilter = (availability) => {
+    setSelectedCategory("All");
+    setSelectedAvailability(availability);
+  };
 
   const getWriteErrorMessage = (error, action) => {
     if (error instanceof MenuWriteConflictError) {
@@ -233,13 +419,150 @@ function AdminMenu() {
         ? "Menu editing is locked while the migration is being finalized."
         : "Menu editing is paused because the migration status is unavailable or not ready.";
 
+  const clearLocalImagePreview = () => {
+    imageProcessingGenerationRef.current += 1;
+    if (localImagePreviewUrlRef.current) {
+      URL.revokeObjectURL(localImagePreviewUrlRef.current);
+      localImagePreviewUrlRef.current = "";
+    }
+    if (imageFileInputRef.current) {
+      imageFileInputRef.current.value = "";
+    }
+    setLocalImagePreviewUrl("");
+    setSelectedImageFile(null);
+    setImageProcessing(false);
+    setImagePreviewFailed(false);
+    setIsAdjustingImagePosition(false);
+  };
+
+  const handleImageFileChange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    if (!ALLOWED_MENU_IMAGE_TYPES.has(file.type)) {
+      setImageError("Choose a PNG, JPEG, or WebP image file.");
+      return;
+    }
+    if (file.size > MAX_MENU_IMAGE_FILE_SIZE) {
+      setImageError("Image files must be 5 MB or smaller.");
+      return;
+    }
+
+    clearLocalImagePreview();
+    const generation = imageProcessingGenerationRef.current;
+    setImageUrl("");
+    setImageError("");
+    setImagePreviewFailed(false);
+    setImagePosition(DEFAULT_IMAGE_POSITION);
+    let previewUrl;
+    try {
+      previewUrl = URL.createObjectURL(file);
+    } catch (previewError) {
+      console.error("Error previewing menu image:", previewError);
+      setImageError("Unable to preview this image. Please try another file.");
+      return;
+    }
+
+    localImagePreviewUrlRef.current = previewUrl;
+    setLocalImagePreviewUrl(previewUrl);
+    setSelectedImageFile(file);
+    setImageProcessing(true);
+
+    try {
+      const compressedImageUrl = await compressMenuImage(file);
+      if (generation !== imageProcessingGenerationRef.current) return;
+      setImageUrl(compressedImageUrl);
+    } catch (processingError) {
+      if (generation !== imageProcessingGenerationRef.current) return;
+      console.error("Error optimizing menu image:", processingError);
+      setImageError(
+        processingError instanceof Error
+          ? processingError.message
+          : "Unable to process this image. Please try another file.",
+      );
+    } finally {
+      if (generation === imageProcessingGenerationRef.current) {
+        setImageProcessing(false);
+      }
+    }
+  };
+
+  const handleImageUrlChange = (nextImageUrl) => {
+    clearLocalImagePreview();
+    setImageUrl(nextImageUrl);
+    setImageError("");
+    setImagePosition(DEFAULT_IMAGE_POSITION);
+  };
+
+  const handleRemoveImage = () => {
+    clearLocalImagePreview();
+    setImageUrl("");
+    setImageError("");
+    setImagePosition(DEFAULT_IMAGE_POSITION);
+  };
+
+  const updateImagePositionFromPointer = (event) => {
+    const preview = imagePositionPreviewRef.current;
+    const bounds = preview?.getBoundingClientRect();
+    if (!bounds?.width || !bounds.height) return;
+
+    const clampAndRound = (value) => (
+      Math.round(Math.max(0, Math.min(100, value)) * 10) / 10
+    );
+    setImagePosition({
+      x: clampAndRound(((event.clientX - bounds.left) / bounds.width) * 100),
+      y: clampAndRound(((event.clientY - bounds.top) / bounds.height) * 100),
+    });
+  };
+
+  const handleImagePositionPointerDown = (event) => {
+    if (!imagePreviewSource || imagePreviewFailed || event.button > 0) return;
+
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsAdjustingImagePosition(true);
+    updateImagePositionFromPointer(event);
+  };
+
+  const handleImagePositionPointerMove = (event) => {
+    if (isAdjustingImagePosition) {
+      updateImagePositionFromPointer(event);
+    }
+  };
+
+  const handleImagePositionPointerEnd = () => {
+    setIsAdjustingImagePosition(false);
+  };
+
+  const handleImagePositionKeyDown = (event) => {
+    const step = event.shiftKey ? 10 : 1;
+    const deltas = {
+      ArrowLeft: { x: -step, y: 0 },
+      ArrowRight: { x: step, y: 0 },
+      ArrowUp: { x: 0, y: -step },
+      ArrowDown: { x: 0, y: step },
+    };
+    const delta = deltas[event.key];
+    if (!delta) return;
+
+    event.preventDefault();
+    setImagePosition((current) => normalizeImagePosition({
+      x: current.x + delta.x,
+      y: current.y + delta.y,
+    }));
+  };
+
   const resetForm = () => {
+    clearLocalImagePreview();
     setName("");
     setCategory("");
     setDescription("");
     setPrice("");
     setSizePrices({ "8oz": "", "12oz": "", "16oz": "" });
     setImageUrl("");
+    setImagePosition(DEFAULT_IMAGE_POSITION);
+    setIsAdjustingImagePosition(false);
+    setImageError("");
     setFeatured(false);
     setPopular(false);
     setAvailable(true);
@@ -251,6 +574,7 @@ function AdminMenu() {
   const openAddForm = () => {
     if (menuWritesLocked) return;
 
+    clearLocalImagePreview();
     setEditingId(null);
     setName("");
     setCategory("");
@@ -258,6 +582,9 @@ function AdminMenu() {
     setPrice("");
     setSizePrices({ "8oz": "", "12oz": "", "16oz": "" });
     setImageUrl("");
+    setImagePosition(DEFAULT_IMAGE_POSITION);
+    setIsAdjustingImagePosition(false);
+    setImageError("");
     setFeatured(false);
     setPopular(false);
     setAvailable(true);
@@ -271,7 +598,7 @@ function AdminMenu() {
 
   const handleSubmitMenuItem = async (event) => {
     event.preventDefault();
-    if (menuWritesLocked) return;
+    if (menuWritesLocked || imageProcessing || imageError) return;
 
     if (
       !name.trim() ||
@@ -329,6 +656,14 @@ function AdminMenu() {
       }
     }
 
+    const currentItemPosition = normalizeImagePosition(
+      menuItems.find((item) => item.id === editingId)?.imagePosition,
+    );
+    const imagePositionChanged = Boolean(imageUrl.trim()) && (
+      imagePosition.x !== currentItemPosition.x
+      || imagePosition.y !== currentItemPosition.y
+    );
+
     try {
       setSaving(true);
       setFeedback(null);
@@ -340,6 +675,7 @@ function AdminMenu() {
         price: numericPrice,
         ...(hasSizeVariants ? { sizes: numericSizes } : {}),
         imageUrl: imageUrl.trim(),
+        imagePosition: normalizeImagePosition(imagePosition),
         featured,
         popular,
         available,
@@ -354,12 +690,17 @@ function AdminMenu() {
         await menuWriteService.createMenuItem(itemData);
       }
 
+      if (imagePositionChanged) {
+        setImageFitMode("cover");
+      }
       resetForm();
       setFeedback({
         type: "success",
-        message: editingId
+        message: `${editingId
           ? "Menu item updated successfully."
-          : "Menu item added successfully.",
+          : "Menu item added successfully."}${imagePositionChanged
+          ? " Fill Frame preview is on to show the saved crop."
+          : ""}`,
       });
       await loadMenuItems();
     } catch (error) {
@@ -377,6 +718,7 @@ function AdminMenu() {
   const handleEditMenuItem = (item) => {
     if (menuWritesLocked) return;
 
+    clearLocalImagePreview();
     setEditingId(item.id);
     setName(item.name || "");
     setCategory(item.category || "");
@@ -397,6 +739,9 @@ function AdminMenu() {
       ]),
     ));
     setImageUrl(item.imageUrl || "");
+    setImagePosition(normalizeImagePosition(item.imagePosition));
+    setIsAdjustingImagePosition(false);
+    setImageError("");
     setFeatured(Boolean(item.featured));
     setPopular(Boolean(item.popular));
     setAvailable(item.available !== false);
@@ -482,6 +827,19 @@ function AdminMenu() {
       });
     }
   };
+
+  const handleImagePreview = (item) => {
+    setPreviewImageFailed(false);
+    setPreviewItem(item);
+  };
+
+  const imagePreviewSource = localImagePreviewUrl
+    || (typeof imageUrl === "string" ? imageUrl.trim() : "");
+  const imageUrlFieldValue = selectedImageFile
+    || (typeof imageUrl === "string" && imageUrl.startsWith("data:image/"))
+    ? ""
+    : imageUrl;
+
   const handleLogout = async () => {
     if (loggingOut) return;
 
@@ -596,37 +954,73 @@ function AdminMenu() {
         )}
 
         <section className="menu-overview">
-          <div className="menu-overview-stat">
+          <button
+            type="button"
+            className={`menu-overview-stat menu-overview-stat-button ${
+              selectedCategory === "All" && selectedAvailability === "all"
+                ? "is-active"
+                : ""
+            }`}
+            aria-pressed={selectedCategory === "All" && selectedAvailability === "all"}
+            onClick={() => selectStatFilter("all")}
+          >
             <span className="menu-stat-icon products-icon" aria-hidden="true">▦</span>
             <span className="menu-stat-copy">
               <span>Total Items</span>
               <strong>{menuItems.length}</strong>
             </span>
-          </div>
+          </button>
 
-          <div className="menu-overview-stat">
+          <button
+            type="button"
+            className={`menu-overview-stat menu-overview-stat-button ${
+              selectedCategory === "All" && selectedAvailability === "available"
+                ? "is-active"
+                : ""
+            }`}
+            aria-pressed={selectedCategory === "All" && selectedAvailability === "available"}
+            onClick={() => selectStatFilter("available")}
+          >
             <span className="menu-stat-icon available-icon" aria-hidden="true">✓</span>
             <span className="menu-stat-copy">
               <span>Available</span>
               <strong>{availableCount}</strong>
             </span>
-          </div>
+          </button>
 
-          <div className="menu-overview-stat">
+          <button
+            type="button"
+            className={`menu-overview-stat menu-overview-stat-button ${
+              selectedCategory === "All" && selectedAvailability === "unavailable"
+                ? "is-active"
+                : ""
+            }`}
+            aria-pressed={selectedCategory === "All" && selectedAvailability === "unavailable"}
+            onClick={() => selectStatFilter("unavailable")}
+          >
             <span className="menu-stat-icon unavailable-icon" aria-hidden="true">−</span>
             <span className="menu-stat-copy">
               <span>Unavailable</span>
               <strong>{unavailableCount}</strong>
             </span>
-          </div>
+          </button>
 
-          <div className="menu-overview-stat">
+          <button
+            type="button"
+            className={`menu-overview-stat menu-overview-stat-button ${
+              selectedCategory === "All" && selectedAvailability === "featured"
+                ? "is-active"
+                : ""
+            }`}
+            aria-pressed={selectedCategory === "All" && selectedAvailability === "featured"}
+            onClick={() => selectStatFilter("featured")}
+          >
             <span className="menu-stat-icon featured-icon" aria-hidden="true">✦</span>
             <span className="menu-stat-copy">
               <span>Featured</span>
               <strong>{featuredCount}</strong>
             </span>
-          </div>
+          </button>
 
           <div className="menu-overview-stat">
             <span className="menu-stat-icon categories-icon" aria-hidden="true">◈</span>
@@ -815,22 +1209,180 @@ function AdminMenu() {
                 </div>
               )}
 
-              <div className="form-group">
-                <label htmlFor="imageUrl">
-                  Product image URL
+              <div className="form-group form-group-wide product-image-form-group">
+                <div className="product-image-form-heading">
+                  <span>Product Image</span>
                   <span>Optional</span>
-                </label>
+                </div>
 
-                <input
-                  id="imageUrl"
-                  type="url"
-                  value={imageUrl}
-                  onChange={(event) =>
-                    setImageUrl(event.target.value)
-                  }
-                  placeholder="https://..."
-                  disabled={menuWritesLocked || saving}
-                />
+                <div className="product-image-form-layout">
+                  <div className="product-image-source-panel">
+                    <input
+                      ref={imageFileInputRef}
+                      className="product-image-file-input"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleImageFileChange}
+                      aria-label="Upload a product image file"
+                    />
+
+                    <button
+                      type="button"
+                      className="product-image-upload-button"
+                      onClick={() => imageFileInputRef.current?.click()}
+                      disabled={menuWritesLocked || saving}
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        focusable="false"
+                      >
+                        <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4" />
+                      </svg>
+                      Upload Image from File
+                    </button>
+
+                    <div className="product-image-url-field">
+                      <label htmlFor="imageUrl">Or paste image URL (Optional)</label>
+                      <input
+                        id="imageUrl"
+                        type="url"
+                        value={imageUrlFieldValue}
+                        onChange={(event) => handleImageUrlChange(event.target.value)}
+                        placeholder="https://..."
+                        disabled={menuWritesLocked || saving}
+                      />
+                    </div>
+
+                    {selectedImageFile && (
+                      <p className="product-image-file-info">
+                        <strong>{selectedImageFile.name}</strong>
+                        <span>{formatFileSize(selectedImageFile.size)}</span>
+                      </p>
+                    )}
+
+                    {imageProcessing && (
+                      <div className="product-image-processing" role="status" aria-live="polite">
+                        <span className="product-image-processing-spinner" aria-hidden="true" />
+                        <span>
+                          <strong>Optimizing image…</strong>
+                          <small>Resizing and compressing for the menu</small>
+                        </span>
+                        <span className="product-image-progress-track" aria-hidden="true">
+                          <span />
+                        </span>
+                      </div>
+                    )}
+
+                    {selectedImageFile && !imageProcessing && !imageError && (
+                      <p className="product-image-ready" role="status">
+                        Image optimized and ready to save.
+                      </p>
+                    )}
+
+                    {imageError && (
+                      <p className="product-image-error" id="product-image-error" role="alert">
+                        {imageError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="product-image-preview-panel">
+                    <div
+                      ref={imagePositionPreviewRef}
+                      className={`product-image-upload-preview${imagePreviewSource ? " is-adjustable" : ""}${isAdjustingImagePosition ? " is-adjusting" : ""}`}
+                      role={imagePreviewSource ? "group" : undefined}
+                      aria-label={imagePreviewSource
+                        ? "Image framing preview. Click, drag, or use the arrow keys to position the crop."
+                        : undefined}
+                      tabIndex={imagePreviewSource ? 0 : undefined}
+                      onPointerDown={handleImagePositionPointerDown}
+                      onPointerMove={handleImagePositionPointerMove}
+                      onPointerUp={handleImagePositionPointerEnd}
+                      onPointerCancel={handleImagePositionPointerEnd}
+                      onLostPointerCapture={handleImagePositionPointerEnd}
+                      onKeyDown={handleImagePositionKeyDown}
+                    >
+                      {imagePreviewSource && !imagePreviewFailed ? (
+                        <img
+                          src={imagePreviewSource}
+                          alt="Selected product preview"
+                          style={{
+                            objectPosition: `${imagePosition.x}% ${imagePosition.y}%`,
+                          }}
+                          onError={() => setImagePreviewFailed(true)}
+                        />
+                      ) : (
+                        <div className="product-image-preview-placeholder">
+                          <span aria-hidden="true">▧</span>
+                          <small>
+                            {imagePreviewFailed
+                              ? "Image preview unavailable"
+                              : "Image preview"}
+                          </small>
+                        </div>
+                      )}
+                      {imagePreviewSource && !imagePreviewFailed && (
+                        <span
+                          className="product-image-focal-indicator"
+                          style={{
+                            left: `${imagePosition.x}%`,
+                            top: `${imagePosition.y}%`,
+                          }}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+
+                    {imagePreviewSource && (
+                      <div className="product-image-framing-controls">
+                        <div className="product-image-framing-heading">
+                          <strong>Adjust image framing</strong>
+                          <span>{imagePosition.x}% / {imagePosition.y}%</span>
+                        </div>
+                        <div className="product-image-framing-presets">
+                          {[
+                            { label: "Top", y: 0 },
+                            { label: "Center", y: 50 },
+                            { label: "Bottom", y: 100 },
+                          ].map(({ label, y }) => (
+                            <button
+                              key={label}
+                              type="button"
+                              className={imagePosition.y === y ? "is-selected" : ""}
+                              aria-pressed={imagePosition.y === y}
+                              onClick={() => setImagePosition((current) => ({
+                                ...current,
+                                y,
+                              }))}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            className="image-position-reset"
+                            onClick={() => setImagePosition(DEFAULT_IMAGE_POSITION)}
+                          >
+                            Reset
+                          </button>
+                        </div>
+                        <small>Drag the preview to choose the focal point.</small>
+                      </div>
+                    )}
+
+                    {imagePreviewSource && (
+                      <button
+                        type="button"
+                        className="product-image-remove-button"
+                        onClick={handleRemoveImage}
+                        disabled={menuWritesLocked || saving}
+                      >
+                        Remove image
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="form-options">
@@ -902,10 +1454,12 @@ function AdminMenu() {
                 <button
                   type="submit"
                   className="save-menu-button"
-                  disabled={saving || menuWritesLocked}
+                  disabled={saving || menuWritesLocked || imageProcessing || Boolean(imageError)}
                 >
                   {saving
                     ? "Saving..."
+                    : imageProcessing
+                      ? "Preparing image..."
                     : editingId
                       ? "Update product"
                       : "Save product"}
@@ -939,29 +1493,63 @@ function AdminMenu() {
               <h2>Your menu products</h2>
             </div>
 
-            <span className="library-count">
-              {visibleItems.length} of {menuItems.length}
-            </span>
+            <div className="menu-library-heading-actions">
+              <div
+                className="menu-image-fit-toggle"
+                role="group"
+                aria-label="Product image display mode"
+              >
+                <button
+                  type="button"
+                  className={imageFitMode === "contain" ? "active" : ""}
+                  aria-pressed={imageFitMode === "contain"}
+                  onClick={() => setImageFitMode("contain")}
+                >
+                  Fit Full
+                </button>
+                <button
+                  type="button"
+                  className={imageFitMode === "cover" ? "active" : ""}
+                  aria-pressed={imageFitMode === "cover"}
+                  onClick={() => setImageFitMode("cover")}
+                >
+                  Fill Frame
+                </button>
+              </div>
+              <span className="library-count">
+                {visibleItems.length} of {menuItems.length}
+              </span>
+            </div>
           </div>
 
           <div className="menu-library-toolbar">
             <div className="category-tabs">
-              {categories.map((itemCategory) => (
-                <button
-                  type="button"
-                  key={itemCategory}
-                  className={`category-tab ${
-                    selectedCategory === itemCategory
-                      ? "active"
-                      : ""
-                  }`}
-                  onClick={() =>
-                    setSelectedCategory(itemCategory)
-                  }
-                >
-                  {itemCategory}
-                </button>
-              ))}
+              {categories.map((itemCategory) => {
+                const itemCount = itemCategory === "All"
+                  ? menuItems.length
+                  : categoryCounts.get(itemCategory.trim().toLowerCase()) || 0;
+                const categoryLabel = itemCategory === "All"
+                  ? "All"
+                  : itemCategory.toUpperCase();
+
+                return (
+                  <button
+                    type="button"
+                    key={itemCategory}
+                    className={`category-tab ${
+                      selectedCategory === itemCategory
+                        ? "active"
+                        : ""
+                    }`}
+                    onClick={() =>
+                      setSelectedCategory(itemCategory)
+                    }
+                  >
+                    <span>{categoryLabel}</span>
+                    <span className="category-tab-count">{itemCount}</span>
+                  </button>
+                );
+              })}
             </div>
 
             <label className="menu-search">
@@ -985,6 +1573,7 @@ function AdminMenu() {
                 <option value="all">All items</option>
                 <option value="available">Available</option>
                 <option value="unavailable">Unavailable</option>
+                <option value="featured">Featured</option>
               </select>
             </label>
           </div>
@@ -1022,7 +1611,7 @@ function AdminMenu() {
               </p>
             </section>
           ) : (
-            <div className="admin-menu-grid">
+            <div className="admin-menu-grid" key={selectedCategory}>
               {visibleItems.map((item) => (
                 <article
                   className={`admin-menu-card ${
@@ -1030,27 +1619,12 @@ function AdminMenu() {
                   }`}
                   key={item.id}
                 >
-                  <div className="menu-card-image">
-                    {item.imageUrl ? (
-                      <img src={item.imageUrl} alt={item.name} />
-                    ) : (
-                      <span>☕</span>
-                    )}
-
-                    <div className="menu-card-badges">
-                      {item.featured && (
-                        <span className="featured-badge">
-                          Featured
-                        </span>
-                      )}
-
-                      {item.popular && (
-                        <span className="popular-badge">
-                          Popular
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <MenuCardImage
+                    key={`${item.id}-${item.imageUrl || ""}`}
+                    item={item}
+                    imageFitMode={imageFitMode}
+                    onPreview={handleImagePreview}
+                  />
 
                   <div className="menu-card-content">
                     <p className="menu-category">
@@ -1164,6 +1738,59 @@ function AdminMenu() {
         )}
         </div>
       </div>
+
+      <dialog
+        ref={imagePreviewDialogRef}
+        className="menu-image-preview-dialog"
+        aria-labelledby="menu-image-preview-title"
+        aria-modal="true"
+        onCancel={(event) => {
+          event.preventDefault();
+          setPreviewItem(null);
+        }}
+        onClose={() => setPreviewItem(null)}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            setPreviewItem(null);
+          }
+        }}
+      >
+        {previewItem && (
+          <div className="menu-image-preview-content">
+            <button
+              type="button"
+              className="menu-image-preview-close"
+              aria-label="Close image preview"
+              onClick={() => setPreviewItem(null)}
+            >
+              ×
+            </button>
+            <div className="menu-image-preview-stage">
+              {previewImageFailed ? (
+                <div className="menu-card-image-fallback">
+                  <span aria-hidden="true">☕</span>
+                  <small>Image unavailable</small>
+                </div>
+              ) : (
+                <img
+                  src={previewItem.imageUrl}
+                  alt={previewItem.name || "Menu item"}
+                  onError={() => setPreviewImageFailed(true)}
+                />
+              )}
+            </div>
+            <div className="menu-image-preview-caption">
+              <div>
+                <p>{previewItem.category || "Uncategorized"}</p>
+                <h2 id="menu-image-preview-title">
+                  {previewItem.name || "Menu item"}
+                </h2>
+              </div>
+              <strong>{formatPrice(previewItem.price)}</strong>
+            </div>
+          </div>
+        )}
+      </dialog>
     </main>
   );
 }

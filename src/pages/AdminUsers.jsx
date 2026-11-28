@@ -181,6 +181,11 @@ function AdminUsers() {
   const navigate = useNavigate();
   const manualReasonInputRef = useRef(null);
   const copyFeedbackTimerRef = useRef(null);
+  const summaryCardPulseTimeoutRef = useRef(null);
+  const summaryCardAnimationFrameRef = useRef(null);
+  const sectionHighlightTimeoutRef = useRef(null);
+  const customerDirectoryRef = useRef(null);
+  const blockedPhoneSectionRef = useRef(null);
 
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -211,9 +216,17 @@ function AdminUsers() {
   const [customerFilter, setCustomerFilter] = useState("all");
   const [customerPage, setCustomerPage] = useState(1);
   const [copyFeedback, setCopyFeedback] = useState(null);
+  const [activeSummaryCard, setActiveSummaryCard] = useState("");
+  const [pulsingSummaryCard, setPulsingSummaryCard] = useState("");
+  const [highlightedSummarySection, setHighlightedSummarySection] = useState("");
 
   useEffect(
-    () => () => window.clearTimeout(copyFeedbackTimerRef.current),
+    () => () => {
+      window.clearTimeout(copyFeedbackTimerRef.current);
+      window.clearTimeout(summaryCardPulseTimeoutRef.current);
+      window.cancelAnimationFrame(summaryCardAnimationFrameRef.current);
+      window.clearTimeout(sectionHighlightTimeoutRef.current);
+    },
     [],
   );
 
@@ -464,12 +477,63 @@ function AdminUsers() {
   const handleCustomerFilterChange = (filter) => {
     setCustomerFilter(filter);
     setCustomerPage(1);
+    setActiveSummaryCard(
+      filter === "all"
+        ? "customers"
+        : filter === "cooldown"
+          ? "cooldowns"
+          : "",
+    );
   };
 
   const resetCustomerFilters = () => {
     setSearchTerm("");
     setCustomerFilter("all");
     setCustomerPage(1);
+    setActiveSummaryCard("customers");
+  };
+
+  const scrollToSummarySection = (sectionKey, sectionRef) => {
+    const section = sectionRef.current;
+    if (!section) return;
+
+    const prefersReducedMotion = window.matchMedia
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    section.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "start",
+    });
+    setHighlightedSummarySection(sectionKey);
+    window.clearTimeout(sectionHighlightTimeoutRef.current);
+    sectionHighlightTimeoutRef.current = window.setTimeout(() => {
+      setHighlightedSummarySection("");
+    }, 1200);
+  };
+
+  const handleSummaryCardClick = (cardKey) => {
+    const isSelected = activeSummaryCard === cardKey;
+    const nextCard = isSelected ? "" : cardKey;
+    setActiveSummaryCard(nextCard);
+
+    window.clearTimeout(summaryCardPulseTimeoutRef.current);
+    window.cancelAnimationFrame(summaryCardAnimationFrameRef.current);
+    setPulsingSummaryCard("");
+    summaryCardAnimationFrameRef.current = window.requestAnimationFrame(() => {
+      setPulsingSummaryCard(cardKey);
+      summaryCardAnimationFrameRef.current = null;
+      summaryCardPulseTimeoutRef.current = window.setTimeout(() => {
+        setPulsingSummaryCard("");
+      }, 360);
+    });
+
+    if (cardKey === "blocked") {
+      scrollToSummarySection("blocked", blockedPhoneSectionRef);
+      return;
+    }
+
+    setCustomerFilter(nextCard === "cooldowns" ? "cooldown" : "all");
+    setCustomerPage(1);
+    scrollToSummarySection("customers", customerDirectoryRef);
   };
 
   const usersById = useMemo(
@@ -882,24 +946,52 @@ function AdminUsers() {
         ) : (
           <>
         <section className="users-metrics-grid" aria-label="Customer security summary">
-          <article className="users-metric-card">
-            <span className="users-metric-icon">◎</span>
+          <button
+            type="button"
+            className={`users-metric-card${
+              activeSummaryCard === "customers" ? " is-selected" : ""
+            }${pulsingSummaryCard === "customers" ? " is-pulsing" : ""}`}
+            aria-pressed={activeSummaryCard === "customers"}
+            onClick={() => handleSummaryCardClick("customers")}
+          >
+            <span className="users-metric-icon" aria-hidden="true">◎</span>
             <span>Total Customers</span>
             <strong>{statistics.customers}</strong>
-          </article>
-          <article className="users-metric-card metric-cooldown">
-            <span className="users-metric-icon">◷</span>
+          </button>
+          <button
+            type="button"
+            className={`users-metric-card metric-cooldown${
+              activeSummaryCard === "cooldowns" ? " is-selected" : ""
+            }${pulsingSummaryCard === "cooldowns" ? " is-pulsing" : ""}`}
+            aria-pressed={activeSummaryCard === "cooldowns"}
+            onClick={() => handleSummaryCardClick("cooldowns")}
+          >
+            <span className="users-metric-icon" aria-hidden="true">◷</span>
             <span>Active Phone Cooldowns</span>
             <strong>{statistics.activeCooldowns}</strong>
-          </article>
-          <article className="users-metric-card metric-blocked">
-            <span className="users-metric-icon">⛨</span>
+          </button>
+          <button
+            type="button"
+            className={`users-metric-card metric-blocked${
+              activeSummaryCard === "blocked" ? " is-selected" : ""
+            }${pulsingSummaryCard === "blocked" ? " is-pulsing" : ""}`}
+            aria-pressed={activeSummaryCard === "blocked"}
+            onClick={() => handleSummaryCardClick("blocked")}
+          >
+            <span className="users-metric-icon" aria-hidden="true">⛨</span>
             <span>Blocked Numbers</span>
             <strong>{statistics.blockedNumbers}</strong>
-          </article>
+          </button>
         </section>
 
-        <section className="blocked-phone-section">
+        <section
+          ref={blockedPhoneSectionRef}
+          className={`blocked-phone-section${
+            highlightedSummarySection === "blocked"
+              ? " is-summary-highlighted"
+              : ""
+          }`}
+        >
           <div className="blocked-phone-heading">
             <div>
               <p className="admin-users-eyebrow">SAFETY CONTROLS</p>
@@ -1316,7 +1408,14 @@ function AdminUsers() {
           </div>
         )}
 
-        <section className="users-toolbar">
+        <section
+          ref={customerDirectoryRef}
+          className={`users-toolbar${
+            highlightedSummarySection === "customers"
+              ? " is-summary-highlighted"
+              : ""
+          }`}
+        >
           <div>
             <p className="admin-users-eyebrow">
               REGISTERED CUSTOMERS

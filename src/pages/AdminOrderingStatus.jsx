@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { signOut } from "firebase/auth";
 import {
   doc,
@@ -79,6 +79,14 @@ function AdminOrderingStatus() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [logoutError, setLogoutError] = useState("");
+  const [pulsingToggleKey, setPulsingToggleKey] = useState("");
+  const togglePulseTimeoutRef = useRef(null);
+  const togglePulseFrameRef = useRef(null);
+
+  useEffect(() => () => {
+    window.clearTimeout(togglePulseTimeoutRef.current);
+    window.cancelAnimationFrame(togglePulseFrameRef.current);
+  }, []);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -206,6 +214,24 @@ function AdminOrderingStatus() {
   };
 
   const profileName = user?.displayName || user?.email || "Cafe Admin";
+  const handleAvailabilityChange = (key, enabled) => {
+    setStatus((current) => ({
+      ...current,
+      [key]: enabled,
+    }));
+    window.clearTimeout(togglePulseTimeoutRef.current);
+    window.cancelAnimationFrame(togglePulseFrameRef.current);
+    setPulsingToggleKey("");
+    togglePulseFrameRef.current = window.requestAnimationFrame(() => {
+      setPulsingToggleKey(key);
+      togglePulseFrameRef.current = null;
+      togglePulseTimeoutRef.current = window.setTimeout(() => {
+        setPulsingToggleKey("");
+      }, 380);
+    });
+    setSuccessMessage("");
+  };
+
   const availabilityOptions = [
     { key: "dineInEnabled", label: "Dine-In", copy: "Accept dine-in orders." },
     { key: "deliveryEnabled", label: "Delivery", copy: "Accept delivery orders." },
@@ -216,6 +242,7 @@ function AdminOrderingStatus() {
       copy: "When off, only same-day / current reservations are paused. Future dates stay available.",
     },
   ];
+  const isServiceOpen = availabilityOptions.some(({ key }) => status[key]);
 
   return (
     <main className="admin-reviews-page delivery-settings-page ordering-status-page">
@@ -301,124 +328,176 @@ function AdminOrderingStatus() {
           </header>
 
           <section className="delivery-settings-card ordering-status-card">
-            <div className="delivery-settings-copy">
-              <h2>Operating hours</h2>
-              <p className="ordering-status-hours">{STANDARD_OPERATING_HOURS}</p>
+            <div className="ordering-status-left-column">
+              <div className="ordering-status-summary-card">
+                <div>
+                  <h2>Operating hours</h2>
+                  <p className="ordering-status-hours">{STANDARD_OPERATING_HOURS}</p>
+                </div>
+                <span
+                  className={`ordering-status-open-badge ${
+                    isServiceOpen ? "is-open" : "is-paused"
+                  }`}
+                >
+                  <span aria-hidden="true" />
+                  {isServiceOpen ? "Open" : "Paused"}
+                </span>
+              </div>
+
+              <section className="ordering-status-channel-summary" aria-labelledby="active-channels-heading">
+                <h3 id="active-channels-heading">Active Channels Summary</h3>
+                <div className="ordering-status-channel-list">
+                  {availabilityOptions.map(({ key, label }) => (
+                    <span
+                      className={`ordering-status-channel ${
+                        status[key] ? "is-active" : "is-paused"
+                      }`}
+                      key={key}
+                    >
+                      <span aria-hidden="true" />
+                      <strong>{label}</strong>
+                      <small>{status[key] ? "Active" : "Paused"}</small>
+                    </span>
+                  ))}
+                </div>
+              </section>
+
+              <div className="form-group ordering-status-message">
+                <label htmlFor="noticeReason">Quick reason</label>
+                <select
+                  id="noticeReason"
+                  value={noticeSelection}
+                  disabled={settingsLoading || saving}
+                  onChange={(event) => {
+                    const selectedValue = event.target.value;
+                    setNoticeSelection(selectedValue);
+                    if (!selectedValue) {
+                      setStatus((current) => ({
+                        ...current,
+                        closedMessage: "",
+                      }));
+                    } else if (selectedValue !== CUSTOM_NOTICE_VALUE) {
+                      setStatus((current) => ({
+                        ...current,
+                        closedMessage: selectedValue.slice(0, 150).trim(),
+                      }));
+                    }
+                    setSuccessMessage("");
+                  }}
+                >
+                  <option value="">Choose a reason or clear the notice</option>
+                  {QUICK_NOTICE_GROUPS.map(({ label, options }) => (
+                    <optgroup label={label} key={label}>
+                      {options.map((message) => (
+                        <option value={message} key={message}>
+                          {message}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                  <optgroup label="Custom">
+                    <option value={CUSTOM_NOTICE_VALUE}>Write a custom message</option>
+                  </optgroup>
+                </select>
+
+                <label htmlFor="closedMessage">Optional customer notice</label>
+                <textarea
+                  id="closedMessage"
+                  maxLength={150}
+                  rows={3}
+                  value={status.closedMessage}
+                  disabled={settingsLoading || saving}
+                  onChange={(event) => {
+                    const closedMessage = event.target.value.slice(0, 150);
+                    setStatus((current) => ({
+                      ...current,
+                      closedMessage,
+                    }));
+                    setNoticeSelection(getNoticeSelection(closedMessage));
+                    setSuccessMessage("");
+                  }}
+                  placeholder="For example: Kitchen prepping for peak rush"
+                />
+                <small className="ordering-status-counter">
+                  {status.closedMessage.length}/150 characters
+                </small>
+              </div>
             </div>
 
-            <div className="ordering-status-options">
+            <div className="ordering-status-options" role="group" aria-label="Service availability">
               {availabilityOptions.map(({ key, label, copy }) => (
-                <label className="delivery-settings-toggle" key={key}>
+                <label
+                  className={`delivery-settings-toggle ordering-status-toggle ${
+                    status[key] ? "is-enabled" : "is-paused"
+                  }${pulsingToggleKey === key ? " is-pulsing" : ""}`}
+                  key={key}
+                >
                   <input
                     type="checkbox"
                     checked={status[key]}
                     disabled={settingsLoading || saving}
-                    onChange={(event) => {
-                      setStatus((current) => ({
-                        ...current,
-                        [key]: event.target.checked,
-                      }));
-                      setSuccessMessage("");
-                    }}
+                    onChange={(event) =>
+                      handleAvailabilityChange(key, event.target.checked)
+                    }
                   />
-                  <span>
-                    <strong>{label}</strong>
+                  <span className="ordering-status-switch" aria-hidden="true">
+                    <span />
+                  </span>
+                  <span className="ordering-status-toggle-copy">
+                    <span className="ordering-status-toggle-heading">
+                      <strong>{label}</strong>
+                      <span
+                        className={`ordering-status-badge ${
+                          status[key] ? "is-active" : "is-paused"
+                        }${pulsingToggleKey === key ? " is-pulsing" : ""}`}
+                      >
+                        {status[key] ? "Active" : "Paused"}
+                      </span>
+                    </span>
                     <small>{copy}</small>
                   </span>
                 </label>
               ))}
             </div>
 
-            <div className="form-group ordering-status-message">
-              <label htmlFor="noticeReason">Quick reason</label>
-              <select
-                id="noticeReason"
-                value={noticeSelection}
-                disabled={settingsLoading || saving}
-                onChange={(event) => {
-                  const selectedValue = event.target.value;
-                  setNoticeSelection(selectedValue);
-                  if (!selectedValue) {
-                    setStatus((current) => ({
-                      ...current,
-                      closedMessage: "",
-                    }));
-                  } else if (selectedValue !== CUSTOM_NOTICE_VALUE) {
-                    setStatus((current) => ({
-                      ...current,
-                      closedMessage: selectedValue.slice(0, 150).trim(),
-                    }));
-                  }
-                  setSuccessMessage("");
-                }}
-              >
-                <option value="">Choose a reason or clear the notice</option>
-                {QUICK_NOTICE_GROUPS.map(({ label, options }) => (
-                  <optgroup label={label} key={label}>
-                    {options.map((message) => (
-                      <option value={message} key={message}>
-                        {message}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-                <optgroup label="Custom">
-                  <option value={CUSTOM_NOTICE_VALUE}>Write a custom message</option>
-                </optgroup>
-              </select>
+            <footer className="ordering-status-footer">
+              <div className="ordering-status-footer-copy">
+                <p className="ordering-status-helper">
+                  Review your service settings, then save to publish changes.
+                </p>
+                {settingsLoading && (
+                  <p className="delivery-settings-feedback" role="status">
+                    Loading current settings...
+                  </p>
+                )}
+                {errorMessage && (
+                  <p className="delivery-settings-feedback is-error" role="alert">
+                    {errorMessage}
+                  </p>
+                )}
+                {successMessage && (
+                  <p className="delivery-settings-feedback" role="status">
+                    {successMessage}
+                  </p>
+                )}
+                {logoutError && (
+                  <p className="delivery-settings-feedback is-error" role="alert">
+                    {logoutError}
+                  </p>
+                )}
+              </div>
 
-              <label htmlFor="closedMessage">Optional customer notice</label>
-              <textarea
-                id="closedMessage"
-                maxLength={150}
-                rows={3}
-                value={status.closedMessage}
-                disabled={settingsLoading || saving}
-                onChange={(event) => {
-                  const closedMessage = event.target.value.slice(0, 150);
-                  setStatus((current) => ({
-                    ...current,
-                    closedMessage,
-                  }));
-                  setNoticeSelection(getNoticeSelection(closedMessage));
-                  setSuccessMessage("");
-                }}
-                placeholder="For example: Kitchen prepping for peak rush"
-              />
-              <small>{status.closedMessage.length}/150 characters</small>
-            </div>
-
-            {settingsLoading && (
-              <p className="delivery-settings-feedback" role="status">
-                Loading current settings...
-              </p>
-            )}
-            {errorMessage && (
-              <p className="delivery-settings-feedback is-error" role="alert">
-                {errorMessage}
-              </p>
-            )}
-            {successMessage && (
-              <p className="delivery-settings-feedback" role="status">
-                {successMessage}
-              </p>
-            )}
-            {logoutError && (
-              <p className="delivery-settings-feedback is-error" role="alert">
-                {logoutError}
-              </p>
-            )}
-
-            <div className="delivery-settings-actions">
-              <button
-                type="button"
-                className="admin-refresh-button"
-                disabled={settingsLoading || saving}
-                onClick={handleSave}
-              >
-                {saving ? "Saving..." : "Save status"}
-              </button>
-            </div>
+              <div className="delivery-settings-actions ordering-status-actions">
+                <button
+                  type="button"
+                  className="admin-refresh-button"
+                  disabled={settingsLoading || saving}
+                  onClick={handleSave}
+                >
+                  {saving ? "Saving..." : "Save status"}
+                </button>
+              </div>
+            </footer>
           </section>
         </div>
       </div>

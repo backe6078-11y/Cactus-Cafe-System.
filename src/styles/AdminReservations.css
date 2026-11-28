@@ -316,6 +316,37 @@
   box-shadow: var(--reservation-shadow);
 }
 
+.overview-stat-button {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 150ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background 160ms ease;
+}
+
+.overview-stat-button:hover {
+  transform: translateY(-2px);
+  border-color: #9fbea8;
+  box-shadow: 0 10px 24px rgb(26 55 37 / 10%);
+}
+
+.overview-stat-button:active {
+  transform: scale(0.98);
+}
+
+.overview-stat-button.is-active {
+  border-color: var(--reservation-green);
+  background: #f7fbf8;
+  box-shadow:
+    0 0 0 2px rgb(40 115 74 / 14%),
+    var(--reservation-shadow);
+}
+
 .overview-stat-icon {
   display: grid;
   width: 43px;
@@ -1277,9 +1308,15 @@
   .admin-reservations-nav-link,
   .admin-reservations-logout,
   .admin-refresh-button,
+  .overview-stat-button,
   .admin-reservation-card,
   .loading-bar::after {
     animation: none;
     transition: none;
+  }
+
+  .overview-stat-button:hover,
+  .overview-stat-button:active {
+    transform: none;
   }
 }

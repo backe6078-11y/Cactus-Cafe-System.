@@ -24,6 +24,18 @@ const formatPrice = (price) =>
 
 const drinkSizes = ["8oz", "12oz", "16oz"];
 
+const normalizeImagePosition = (position) => {
+  const normalizeValue = (value) => (
+    typeof value === "number" && Number.isFinite(value)
+      ? Math.max(0, Math.min(100, value))
+      : 50
+  );
+  return {
+    x: normalizeValue(position?.x),
+    y: normalizeValue(position?.y),
+  };
+};
+
 const getSizePrices = (item) => {
   const sizes = item?.sizes;
   if (
@@ -44,10 +56,14 @@ const getSizePrices = (item) => {
 
 const fetchMenuItems = async () => {
   const snapshot = await getDocs(collection(db, "menuItems"));
-  return snapshot.docs.map((menuDoc) => ({
-    ...menuDoc.data(),
-    id: menuDoc.id,
-  }));
+  return snapshot.docs.map((menuDoc) => {
+    const item = menuDoc.data();
+    return {
+      ...item,
+      id: menuDoc.id,
+      imagePosition: normalizeImagePosition(item.imagePosition),
+    };
+  });
 };
 
 function FavoriteToggleButton({
@@ -98,6 +114,7 @@ function ProductCard({
     : item;
   const imageUrl =
     typeof item.imageUrl === "string" ? item.imageUrl.trim() : "";
+  const imagePosition = normalizeImagePosition(item.imagePosition);
 
   return (
     <article className={`menu-card ${featured ? "featured-product" : ""}`}>
@@ -115,6 +132,9 @@ function ProductCard({
           alt={item.name || "Menu item"}
           loading="lazy"
           decoding="async"
+          style={{
+            objectPosition: `${imagePosition.x}% ${imagePosition.y}%`,
+          }}
           onError={() => setFailedImageUrl(imageUrl)}
         />
       ) : (
@@ -249,6 +269,7 @@ function FeaturedHero({
 }) {
   const imageUrl =
     typeof item.imageUrl === "string" ? item.imageUrl.trim() : "";
+  const imagePosition = normalizeImagePosition(item.imagePosition);
   const [failedImageUrl, setFailedImageUrl] = useState("");
   const [selectedSize, setSelectedSize] = useState("8oz");
   const sizePrices = getSizePrices(item);
@@ -319,6 +340,9 @@ function FeaturedHero({
             alt={item.name || "Featured café menu item"}
             fetchPriority="high"
             decoding="async"
+            style={{
+              objectPosition: `${imagePosition.x}% ${imagePosition.y}%`,
+            }}
             onError={() => setFailedImageUrl(imageUrl)}
           />
         ) : (

@@ -68,6 +68,7 @@ const REQUEST_STATUS_OPTIONS = [
 
 const DEFAULT_REJECTION_REASON =
   "We are unable to fulfill this order request at this time.";
+const ORDER_NOTIFICATION_SOUND_KEY = "cactus-cafe-order-notification-sound";
 const UNREACHABLE_ORDER_REASON =
   "Customer could not be reached after the 10-minute delivery grace period.";
 const QUICK_REJECTION_REASONS = [
@@ -193,6 +194,32 @@ const OverviewStatIcon = ({ name }) => {
     </svg>
   );
 };
+
+const OrderViewIcon = ({ name }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    focusable="false"
+    aria-hidden="true"
+  >
+    {name === "official" ? (
+      <>
+        <path d="M8 5H6a2 2 0 0 0-2 2v13h16V7a2 2 0 0 0-2-2h-2" />
+        <rect x="8" y="3" width="8" height="4" rx="1" />
+        <path d="m8 14 2.5 2.5L16 11" />
+      </>
+    ) : (
+      <>
+        <path d="M4 5h16v14h-4l-2 2h-4l-2-2H4z" />
+        <path d="M4 12h4l2 3h4l2-3h4" />
+      </>
+    )}
+  </svg>
+);
 
 const OrderItemThumbnail = ({ imageUrl }) => {
   const [imageFailed, setImageFailed] = useState(false);
@@ -491,6 +518,18 @@ function AdminOrders() {
   const [requestsLoading, setRequestsLoading] = useState(true);
   const [refreshingRequests, setRefreshingRequests] = useState(false);
   const [requestsError, setRequestsError] = useState("");
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try {
+      const savedPreference = window.localStorage.getItem(
+        ORDER_NOTIFICATION_SOUND_KEY,
+      );
+      return savedPreference === null || savedPreference === "true";
+    } catch (storageError) {
+      console.error("Unable to read order notification sound preference:", storageError);
+      return true;
+    }
+  });
+  const [incomingRequestToast, setIncomingRequestToast] = useState(null);
   const [blockedPhonesByNumber, setBlockedPhonesByNumber] = useState({});
   const [blockedPhonesLoading, setBlockedPhonesLoading] = useState(true);
   const [blockedPhonesError, setBlockedPhonesError] = useState("");
@@ -532,9 +571,106 @@ function AdminOrders() {
   const orderRequestsUnsubscribeRef = useRef(null);
   const orderRequestsListenerGenerationRef = useRef(0);
   const orderRequestsRef = useRef([]);
+  const orderRequestsSnapshotInitializedRef = useRef(false);
+  const knownOrderRequestIdsRef = useRef(new Set());
+  const soundEnabledRef = useRef(soundEnabled);
+  const audioContextRef = useRef(null);
   const paymentSelectionsByRequestIdRef = useRef(new Map());
   const paymentSelectionLoadsRef = useRef(new Set());
   const paymentSelectionsLoadedRef = useRef(false);
+
+  const getNotificationAudioContext = useCallback(() => {
+    const AudioContextConstructor =
+      window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) {
+      console.error("Web Audio API is not available for order notifications.");
+      return null;
+    }
+
+    if (!audioContextRef.current) {
+      audioContextRef.current = new AudioContextConstructor();
+    }
+
+    return audioContextRef.current;
+  }, []);
+
+  const playIncomingRequestChime = useCallback(() => {
+    if (!soundEnabledRef.current) return;
+
+    try {
+      const audioContext = getNotificationAudioContext();
+      if (!audioContext) return;
+
+      const playTones = () => {
+        const startTime = audioContext.currentTime + 0.02;
+        [659.25, 783.99].forEach((frequency, index) => {
+          const toneStart = startTime + index * 0.18;
+          const oscillator = audioContext.createOscillator();
+          const gain = audioContext.createGain();
+
+          oscillator.type = "sine";
+          oscillator.frequency.setValueAtTime(frequency, toneStart);
+          gain.gain.setValueAtTime(0.0001, toneStart);
+          gain.gain.exponentialRampToValueAtTime(0.14, toneStart + 0.025);
+          gain.gain.exponentialRampToValueAtTime(0.0001, toneStart + 0.34);
+          oscillator.connect(gain);
+          gain.connect(audioContext.destination);
+          oscillator.start(toneStart);
+          oscillator.stop(toneStart + 0.35);
+        });
+      };
+
+      if (audioContext.state === "running") {
+        playTones();
+      } else {
+        void audioContext.resume().then(playTones).catch((audioError) => {
+          console.error("Unable to play the incoming order request chime:", audioError);
+        });
+      }
+    } catch (audioError) {
+      console.error("Unable to play the incoming order request chime:", audioError);
+    }
+  }, [getNotificationAudioContext]);
+
+  const handleSoundToggle = () => {
+    const nextSoundEnabled = !soundEnabledRef.current;
+    soundEnabledRef.current = nextSoundEnabled;
+    setSoundEnabled(nextSoundEnabled);
+
+    if (nextSoundEnabled) {
+      try {
+        const audioContext = getNotificationAudioContext();
+        if (audioContext && audioContext.state !== "running") {
+          void audioContext.resume().catch((audioError) => {
+            console.error("Unable to enable order notification sound:", audioError);
+          });
+        }
+      } catch (audioError) {
+        console.error("Unable to enable order notification sound:", audioError);
+      }
+    }
+  };
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+    try {
+      window.localStorage.setItem(
+        ORDER_NOTIFICATION_SOUND_KEY,
+        String(soundEnabled),
+      );
+    } catch (storageError) {
+      console.error("Unable to save order notification sound preference:", storageError);
+    }
+  }, [soundEnabled]);
+
+  useEffect(() => () => {
+    const audioContext = audioContextRef.current;
+    if (audioContext && audioContext.state !== "closed") {
+      void audioContext.close().catch((audioError) => {
+        console.error("Unable to close order notification audio:", audioError);
+      });
+    }
+  }, []);
 
   useEffect(() => {
     const timerId = window.setInterval(
@@ -746,9 +882,36 @@ function AdminOrders() {
     const generation = ++orderRequestsListenerGenerationRef.current;
     const unsubscribe = onSnapshot(
       collection(db, "orderRequests"),
+      { includeMetadataChanges: true },
       (requestsSnapshot) => {
         if (generation !== orderRequestsListenerGenerationRef.current) {
           return;
+        }
+
+        const isInitialSnapshot =
+          !orderRequestsSnapshotInitializedRef.current;
+        const newlyAddedPendingRequests = isInitialSnapshot
+          ? []
+          : requestsSnapshot.docChanges()
+            .filter((change) => (
+              change.type === "added"
+              && !knownOrderRequestIdsRef.current.has(change.doc.id)
+              && String(change.doc.data().status || "pending").toLowerCase() === "pending"
+            ));
+        requestsSnapshot.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            knownOrderRequestIdsRef.current.add(change.doc.id);
+          } else if (change.type === "removed") {
+            knownOrderRequestIdsRef.current.delete(change.doc.id);
+          }
+        });
+        if (!requestsSnapshot.metadata.fromCache) {
+          if (isInitialSnapshot) {
+            requestsSnapshot.docs.forEach((requestDoc) => {
+              knownOrderRequestIdsRef.current.add(requestDoc.id);
+            });
+          }
+          orderRequestsSnapshotInitializedRef.current = true;
         }
 
         const requestsList = requestsSnapshot.docs
@@ -774,6 +937,13 @@ function AdminOrders() {
         setRequestsError("");
         setRequestsLoading(false);
         setRefreshingRequests(false);
+
+        if (newlyAddedPendingRequests.length > 0) {
+          setIncomingRequestToast({
+            count: newlyAddedPendingRequests.length,
+          });
+          playIncomingRequestChime();
+        }
       },
       (listenerError) => {
         if (generation !== orderRequestsListenerGenerationRef.current) {
@@ -791,7 +961,7 @@ function AdminOrders() {
 
     orderRequestsUnsubscribeRef.current = unsubscribe;
     return unsubscribe;
-  }, [loadRequestPaymentSelections]);
+  }, [loadRequestPaymentSelections, playIncomingRequestChime]);
 
   const loadMenuItems = useCallback(async () => {
     if (menuItemsById) {
@@ -935,12 +1105,13 @@ function AdminOrders() {
         fulfillmentFilter === "all"
         || normalizeOrderType(order.orderType) === fulfillmentFilter;
 
-      const normalizedStatus = String(status || "Pending").toLowerCase();
+      const normalizedStatus = String(status || "Pending").toLowerCase().trim();
       const matchesSummary =
         summaryFilter === "all" ||
         (summaryFilter === "active" &&
           normalizedStatus !== "completed" &&
-          normalizedStatus !== "cancelled") ||
+          normalizedStatus !== "cancelled" &&
+          normalizedStatus !== "rejected") ||
         (summaryFilter === "pending" && normalizedStatus === "pending");
 
       const searchableText = `
@@ -1066,11 +1237,12 @@ function AdminOrders() {
 
   const statistics = useMemo(() => {
     const activeOrders = orders.filter((order) => {
-      const status = String(order.status || "Pending").toLowerCase();
+      const status = String(order.status || "Pending").toLowerCase().trim();
 
       return (
         status !== "completed" &&
-        status !== "cancelled"
+        status !== "cancelled" &&
+        status !== "rejected"
       );
     });
 
@@ -1094,6 +1266,7 @@ function AdminOrders() {
       revenue,
     };
   }, [orders]);
+  const activeOrdersCount = statistics.active;
 
   const requestStatistics = useMemo(() => {
     return orderRequests.reduce(
@@ -1114,6 +1287,7 @@ function AdminOrders() {
       }
     );
   }, [orderRequests]);
+  const pendingRequestsCount = requestStatistics.pending;
 
   const filteredOrderRequests = useMemo(() => {
     const normalizedRequestSearch = requestSearchQuery
@@ -1812,26 +1986,95 @@ function AdminOrders() {
             <h1>Order Management</h1>
             <p>Review requests, track fulfillment, and keep customers informed.</p>
           </div>
-          <div className="admin-orders-profile">
-            <span className="admin-orders-profile-avatar" aria-hidden="true">
-              {(auth.currentUser?.displayName || "A").slice(0, 1).toUpperCase()}
-            </span>
-            <span className="admin-orders-profile-copy">
-              <strong>{auth.currentUser?.displayName || "Cafe Admin"}</strong>
-              <small>Staff</small>
-            </span>
+          <div className="admin-orders-header-tools">
+            <button
+              type="button"
+              className="admin-orders-sound-toggle"
+              aria-pressed={soundEnabled}
+              onClick={handleSoundToggle}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M11 5 6 9H3v6h3l5 4z" />
+                {soundEnabled ? (
+                  <>
+                    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                    <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+                  </>
+                ) : (
+                  <>
+                    <path d="m16 9 5 6m0-6-5 6" />
+                  </>
+                )}
+              </svg>
+              <span>{soundEnabled ? "Sound On" : "Muted"}</span>
+            </button>
+            <div className="admin-orders-profile">
+              <span className="admin-orders-profile-avatar" aria-hidden="true">
+                {(auth.currentUser?.displayName || "A").slice(0, 1).toUpperCase()}
+              </span>
+              <span className="admin-orders-profile-copy">
+                <strong>{auth.currentUser?.displayName || "Cafe Admin"}</strong>
+                <small>Staff</small>
+              </span>
+            </div>
           </div>
         </header>
+
+        {incomingRequestToast && (
+          <div
+            className="incoming-request-toast"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <span className="incoming-request-toast-icon" aria-hidden="true">!</span>
+            <div className="incoming-request-toast-copy">
+              <strong>
+                {incomingRequestToast.count} new pending customer{" "}
+                {incomingRequestToast.count === 1 ? "request" : "requests"}
+              </strong>
+              <span>Review the request queue to respond to customers.</span>
+            </div>
+            <button
+              type="button"
+              className="incoming-request-toast-open"
+              onClick={() => {
+                setActiveView("requests");
+                setIncomingRequestToast(null);
+              }}
+            >
+              View requests
+            </button>
+            <button
+              type="button"
+              className="incoming-request-toast-dismiss"
+              aria-label="Dismiss new request alert"
+              onClick={() => setIncomingRequestToast(null)}
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {loading ? (
           <AdminLoadingSkeleton label="Loading orders" stats={4} rows={5} />
         ) : (
           <>
         <div
-          className="admin-orders-view-switcher"
+          className={`admin-orders-view-switcher${activeView === "requests" ? " is-requests-active" : ""}`}
           role="tablist"
           aria-label="Order management views"
         >
+          <span className="admin-orders-view-slider" aria-hidden="true" />
           <button
             type="button"
             className="admin-orders-view-tab"
@@ -1841,7 +2084,16 @@ function AdminOrders() {
             aria-controls="official-orders-panel"
             onClick={() => setActiveView("official")}
           >
-            Official Orders
+            <OrderViewIcon name="official" />
+            <span className="admin-orders-view-tab-label">Official Orders</span>
+            <span
+              className={`admin-orders-tab-count${activeOrdersCount > 0 ? " has-active-orders" : " is-neutral"}`}
+            >
+              {activeOrdersCount > 0 && (
+                <span className="admin-orders-tab-dot is-green" aria-hidden="true" />
+              )}
+              <span>{activeOrdersCount}</span>
+            </span>
           </button>
           <button
             type="button"
@@ -1852,7 +2104,16 @@ function AdminOrders() {
             aria-controls="customer-requests-panel"
             onClick={() => setActiveView("requests")}
           >
-            Customer Order Requests
+            <OrderViewIcon name="requests" />
+            <span className="admin-orders-view-tab-label">Customer Order Requests</span>
+            <span
+              className={`admin-orders-tab-count${pendingRequestsCount > 0 ? " has-pending-requests" : " is-neutral"}`}
+            >
+              {pendingRequestsCount > 0 && (
+                <span className="admin-orders-tab-dot is-red" aria-hidden="true" />
+              )}
+              <span>{pendingRequestsCount}</span>
+            </span>
           </button>
         </div>
 
@@ -1904,7 +2165,7 @@ function AdminOrders() {
             </span>
             <span className="overview-stat-copy">
               <span>Active orders</span>
-              <strong>{statistics.active}</strong>
+              <strong>{activeOrdersCount}</strong>
             </span>
           </button>
 

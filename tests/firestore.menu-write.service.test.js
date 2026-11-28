@@ -156,6 +156,22 @@ describe("menu write service", () => {
     });
   });
 
+  it("persists image framing and increments the menu revision on update", async () => {
+    await seedItem("SIOMAI", menuItem({ name: "SIOMAI" }));
+    const database = testEnv.authenticatedContext("admin-1").firestore();
+    const service = createMenuWriteService(database);
+
+    await service.updateMenuItem(
+      "SIOMAI",
+      { imagePosition: { x: 18.5, y: 76 } },
+      { expectedMenuRevision: 1 },
+    );
+
+    const { item } = await readItemAndBook(database, "SIOMAI");
+    assert.deepEqual(item.imagePosition, { x: 18.5, y: 76 });
+    assert.equal(item.menuRevision, 2);
+  });
+
   it("updates featured independently while preserving availability and menu data", async () => {
     await seedItem();
     const database = testEnv.authenticatedContext("admin-1").firestore();
