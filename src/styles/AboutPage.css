@@ -22,7 +22,7 @@
   --about-on-green: #e4eadf;
 
   min-height: 100vh;
-  overflow: hidden;
+  overflow-x: clip;
   padding: 28px clamp(18px, 5vw, 76px) 76px;
   background: var(--about-page);
   color: var(--about-ink);
@@ -569,6 +569,29 @@
   font-weight: 600;
   line-height: 1.65;
   overflow-wrap: anywhere;
+}
+
+.about-contact-card > a {
+  display: inline-flex;
+  width: fit-content;
+  min-height: 44px;
+  align-items: center;
+  padding-block: 4px;
+  color: var(--about-green);
+  font-size: 16px;
+  font-weight: 750;
+  line-height: 1.65;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition:
+    color 160ms ease,
+    text-decoration-color 160ms ease;
+}
+
+.about-contact-card > a:hover {
+  color: var(--about-green-dark);
+  text-decoration-color: currentColor;
 }
 
 .about-directions-link {

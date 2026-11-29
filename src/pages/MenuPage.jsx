@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   collection,
   deleteDoc,
@@ -103,9 +111,11 @@ function ProductCard({
   isFavorite,
   isFavoritePending,
   onToggleFavorite,
+  imagePriority = false,
   featured = false,
 }) {
   const [failedImageUrl, setFailedImageUrl] = useState("");
+  const [loadedImageUrl, setLoadedImageUrl] = useState("");
   const [selectedSize, setSelectedSize] = useState("8oz");
   const sizePrices = getSizePrices(item);
   const selectedPrice = sizePrices ? sizePrices[selectedSize] : item.price;
@@ -125,27 +135,39 @@ function ProductCard({
         onToggle={onToggleFavorite}
       />
 
-      {imageUrl && failedImageUrl !== imageUrl ? (
-        <img
-          className="product-image"
-          src={imageUrl}
-          alt={item.name || "Menu item"}
-          loading="lazy"
-          decoding="async"
-          style={{
-            objectPosition: `${imagePosition.x}% ${imagePosition.y}%`,
-          }}
-          onError={() => setFailedImageUrl(imageUrl)}
-        />
-      ) : (
-        <div
-          className="product-image product-image-placeholder"
-          role="img"
-          aria-label={`No photo available for ${item.name || "menu item"}`}
-        >
-          <span aria-hidden="true">☕</span>
-        </div>
-      )}
+      <div
+        className={`product-media${
+          imageUrl && failedImageUrl !== imageUrl && loadedImageUrl !== imageUrl
+            ? " is-loading"
+            : ""
+        }`}
+      >
+        {imageUrl && failedImageUrl !== imageUrl ? (
+          <img
+            className={`product-image${loadedImageUrl === imageUrl ? " is-loaded" : ""}`}
+            src={imageUrl}
+            alt={item.name || "Menu item"}
+            width="800"
+            height="600"
+            loading={imagePriority ? "eager" : "lazy"}
+            fetchPriority={imagePriority ? "high" : "auto"}
+            decoding="async"
+            style={{
+              objectPosition: `${imagePosition.x}% ${imagePosition.y}%`,
+            }}
+            onLoad={() => setLoadedImageUrl(imageUrl)}
+            onError={() => setFailedImageUrl(imageUrl)}
+          />
+        ) : (
+          <div
+            className="product-image product-image-placeholder"
+            role="img"
+            aria-label={`No photo available for ${item.name || "menu item"}`}
+          >
+            <span aria-hidden="true">☕</span>
+          </div>
+        )}
+      </div>
 
       <div className="product-card-content">
         <div className="product-card-top">
@@ -192,6 +214,8 @@ function ProductCard({
     </article>
   );
 }
+
+const MemoProductCard = memo(ProductCard);
 
 function SizeSelector({ item, selectedSize, onSelectSize }) {
   return (
@@ -338,6 +362,8 @@ function FeaturedHero({
           <img
             src={imageUrl}
             alt={item.name || "Featured café menu item"}
+            width="900"
+            height="820"
             fetchPriority="high"
             decoding="async"
             style={{
@@ -486,6 +512,8 @@ function FeaturedHeroCarousel({
   );
 }
 
+const MemoFeaturedHeroCarousel = memo(FeaturedHeroCarousel);
+
 function MenuPage() {
   const [menuItems, setMenuItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -495,6 +523,7 @@ function MenuPage() {
   const [pendingFavoriteIds, setPendingFavoriteIds] = useState(
     () => new Set()
   );
+  const pendingFavoriteIdsRef = useRef(new Set());
   const [favoritesError, setFavoritesError] = useState("");
   const { addToCart } = useCart();
   const { user } = useAuth();
@@ -502,6 +531,8 @@ function MenuPage() {
 
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [searchTerm, setSearchTerm] = useState("");
+  const deferredSelectedCategory = useDeferredValue(selectedCategory);
+  const deferredSearchTerm = useDeferredValue(searchTerm);
 
   useEffect(() => {
     if (!user?.uid || auth.currentUser?.uid !== user.uid) {
@@ -524,16 +555,19 @@ function MenuPage() {
     );
   }, [user?.uid]);
 
-  const handleToggleFavorite = async (itemId) => {
+  const handleToggleFavorite = useCallback(async (itemId) => {
     const currentUser = auth.currentUser;
     if (!currentUser) {
       navigate("/login");
       return;
     }
 
-    if (pendingFavoriteIds.has(itemId)) return;
+    if (pendingFavoriteIdsRef.current.has(itemId)) return;
 
-    setPendingFavoriteIds((currentIds) => new Set(currentIds).add(itemId));
+    const pendingIds = new Set(pendingFavoriteIdsRef.current);
+    pendingIds.add(itemId);
+    pendingFavoriteIdsRef.current = pendingIds;
+    setPendingFavoriteIds(pendingIds);
     setFavoritesError("");
 
     try {
@@ -562,23 +596,22 @@ function MenuPage() {
         "We couldn't update that favorite. Please try again."
       );
     } finally {
-      setPendingFavoriteIds((currentIds) => {
-        const nextIds = new Set(currentIds);
-        nextIds.delete(itemId);
-        return nextIds;
-      });
+      const nextIds = new Set(pendingFavoriteIdsRef.current);
+      nextIds.delete(itemId);
+      pendingFavoriteIdsRef.current = nextIds;
+      setPendingFavoriteIds(nextIds);
     }
-  };
+  }, [favoriteIds, favoriteOwnerId, navigate]);
 
-  const handleAddToCart = (item) => {
-    if (!user) {
+  const handleAddToCart = useCallback((item) => {
+    if (!user?.uid) {
       navigate("/login");
       return false;
     }
 
     addToCart(item);
     return true;
-  };
+  }, [addToCart, navigate, user?.uid]);
 
   const loadMenuItems = async () => {
     setLoading(true);
@@ -662,21 +695,24 @@ function MenuPage() {
     ).values()];
   }, [menuItems]);
 
-  const featuredItems = featuredCandidates.slice(0, 4);
+  const featuredItems = useMemo(
+    () => featuredCandidates.slice(0, 4),
+    [featuredCandidates]
+  );
   const showFeatured =
     featuredItems.length > 0 &&
-    selectedCategory === "All" &&
-    searchTerm.trim() === "";
+    deferredSelectedCategory === "All" &&
+    deferredSearchTerm.trim() === "";
 
   const visibleItems = useMemo(() => {
-    const normalizedSearch = searchTerm.toLowerCase().trim();
+    const normalizedSearch = deferredSearchTerm.toLowerCase().trim();
 
     return menuItems.filter((item) => {
       const itemCategory = item.category?.toLowerCase() || "";
 
       const matchesCategory =
-        selectedCategory === "All" ||
-        itemCategory === selectedCategory.toLowerCase();
+        deferredSelectedCategory === "All" ||
+        itemCategory === deferredSelectedCategory.toLowerCase();
 
       const searchableText = `
         ${item.name || ""}
@@ -690,7 +726,7 @@ function MenuPage() {
 
       return matchesCategory && matchesSearch;
     });
-  }, [menuItems, selectedCategory, searchTerm]);
+  }, [menuItems, deferredSelectedCategory, deferredSearchTerm]);
 
   const featuredItemIds = new Set(featuredItems.map((item) => item.id));
   const catalogItems = showFeatured
@@ -753,7 +789,7 @@ function MenuPage() {
     <>
       <main className="menu-page">
         {showFeatured && featuredItems.length > 0 && (
-          <FeaturedHeroCarousel
+          <MemoFeaturedHeroCarousel
             items={featuredItems}
             onAdd={handleAddToCart}
             favoriteIds={favoriteIds}
@@ -834,8 +870,8 @@ function MenuPage() {
               </section>
             ) : (
               <div className="menu-grid">
-                {catalogItems.map((item) => (
-                  <ProductCard
+                {catalogItems.map((item, index) => (
+                  <MemoProductCard
                     key={item.id}
                     item={item}
                     onAdd={handleAddToCart}
@@ -845,6 +881,7 @@ function MenuPage() {
                     }
                     isFavoritePending={pendingFavoriteIds.has(item.id)}
                     onToggleFavorite={handleToggleFavorite}
+                    imagePriority={index < 6}
                   />
                 ))}
               </div>

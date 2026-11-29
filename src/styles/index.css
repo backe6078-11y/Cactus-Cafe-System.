@@ -40,6 +40,10 @@ body,
   width: 100%;
 }
 
+html {
+  overflow-x: clip;
+}
+
 body {
   min-width: 320px;
   font-family: var(--font-family-base);

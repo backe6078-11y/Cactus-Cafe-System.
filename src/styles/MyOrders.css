@@ -447,6 +447,8 @@
 }
 
 .order-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
   overflow: hidden;
   border: 1px solid var(--orders-border);
   border-radius: 20px;
@@ -2102,6 +2104,18 @@
     padding: 18px 14px 36px;
   }
 
+  .my-orders-page .order-tab,
+  .my-orders-page .request-items-toggle,
+  .my-orders-page .order-details summary,
+  .my-orders-page .order-empty-switch,
+  .my-orders-page .review-prompt-primary,
+  .my-orders-page .review-prompt-secondary,
+  .my-orders-page .customer-delivery-proof a,
+  .my-orders-page .delivery-proof-lightbox-link,
+  .my-orders-page .my-orders-error button {
+    min-height: 44px;
+  }
+
   .my-orders-header {
     align-items: flex-start;
     flex-direction: column;
@@ -2199,8 +2213,8 @@
   }
 
   .status-step-label {
-    max-width: 54px;
-    font-size: 9px;
+    max-width: 60px;
+    font-size: 10px;
   }
 
   .order-summary-grid {
@@ -2350,6 +2364,11 @@
     gap: 4px;
     padding-inline: 5px;
     font-size: 11px;
+  }
+
+  .status-step-label {
+    max-width: 58px;
+    font-size: 10px;
   }
 
   .order-tab-count {

@@ -432,6 +432,8 @@
 
 .admin-order-card {
   overflow: hidden;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 440px;
   border: 1px solid var(--orders-admin-border);
   border-radius: 21px;
   background: var(--orders-admin-surface);

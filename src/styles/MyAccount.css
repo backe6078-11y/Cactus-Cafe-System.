@@ -778,8 +778,16 @@
     font-size: 14px;
   }
 
-  .account-back-button {
-    min-height: 40px;
+  .account-back-button,
+  .account-retry-button {
+    min-height: 44px;
+  }
+
+  .account-field input,
+  .account-field textarea,
+  .account-field select {
+    min-height: 52px;
+    font-size: 16px;
   }
 
   .account-field-grid {

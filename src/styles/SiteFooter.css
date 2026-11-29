@@ -144,6 +144,10 @@
     gap: 0;
   }
 
+  .footer-link-group a {
+    min-height: 44px;
+  }
+
   .footer-branding {
     align-items: flex-start;
     flex-direction: column;

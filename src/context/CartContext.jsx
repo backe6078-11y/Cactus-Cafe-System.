@@ -1,4 +1,9 @@
-import { createContext, useContext, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+} from "react";
 
 const CartContext = createContext(null);
 
@@ -11,7 +16,7 @@ export function CartProvider({ children }) {
   const [cart, setCart] = useState([]);
   const [cartChangeKey, setCartChangeKey] = useState(0);
 
-  const addToCart = (item) => {
+  const addToCart = useCallback((item) => {
     setCart((currentCart) => {
       const existingItem = currentCart.find(
         (cartItem) => getCartItemKey(cartItem) === getCartItemKey(item)
@@ -37,7 +42,7 @@ export function CartProvider({ children }) {
       ];
     });
     setCartChangeKey((key) => key + 1);
-  };
+  }, []);
 
   const increaseQuantity = (cartItemKey) => {
     setCart((currentCart) =>

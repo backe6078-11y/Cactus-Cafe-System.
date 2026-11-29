@@ -598,3 +598,583 @@
     break-inside: avoid;
   }
 }
+
+.admin-monthly-records-page {
+  --monthly-sage: #eaf4ed;
+  --monthly-forest: #28734a;
+  --monthly-gridline: #e8eee9;
+}
+
+.admin-monthly-records-page .monthly-records-container {
+  padding-bottom: 56px;
+}
+
+.admin-monthly-records-page .monthly-records-toolbar {
+  align-items: flex-end;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.monthly-records-actions {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.monthly-records-month-filter,
+.monthly-records-week-filter {
+  display: grid;
+  min-width: 150px;
+  gap: 5px;
+  color: var(--monthly-muted);
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.monthly-records-month-filter select,
+.monthly-records-week-filter select {
+  min-height: 40px;
+  padding: 0 11px;
+  border: 1px solid #dfe7e1;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--monthly-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.monthly-records-view-switch {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid #dfe7e1;
+  border-radius: 11px;
+  background: #f2f6f3;
+}
+
+.monthly-records-view-switch button {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #647168;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 750;
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease,
+    transform 180ms ease;
+}
+
+.monthly-records-view-switch button.is-active {
+  border-color: #d7e6da;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(26 55 37 / 7%);
+  color: var(--monthly-green-dark);
+}
+
+.monthly-records-view-switch button:hover {
+  color: var(--monthly-green-dark);
+}
+
+.monthly-records-view-switch button:active {
+  transform: scale(0.97);
+}
+
+.monthly-records-refresh-button,
+.monthly-records-print-button,
+.monthly-records-error button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease,
+    transform 180ms ease;
+}
+
+.monthly-records-refresh-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.monthly-records-refresh-button svg.is-refreshing {
+  animation: monthly-records-refresh-spin 800ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transform-origin: center;
+}
+
+@keyframes monthly-records-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.monthly-records-refresh-button:hover:not(:disabled),
+.monthly-records-print-button:hover,
+.monthly-records-error button:hover {
+  box-shadow: 0 7px 16px rgb(29 86 55 / 19%);
+  transform: translateY(-1px);
+}
+
+.monthly-records-refresh-button:active:not(:disabled),
+.monthly-records-print-button:active,
+.monthly-records-error button:active {
+  transform: scale(0.97);
+}
+
+.monthly-records-card {
+  border-color: #dfe7e1;
+  box-shadow: 0 6px 20px rgb(26 55 37 / 6%);
+}
+
+.monthly-records-card-icon {
+  border: 1px solid #dce9df;
+  background: #eaf4ed;
+  color: #28734a;
+}
+
+.monthly-records-card-icon.revenue {
+  border-color: #f0dfc7;
+}
+
+.monthly-records-card-icon.average {
+  border-color: #dae2f0;
+}
+
+.monthly-records-card-icon.popular {
+  border-color: #eadfcf;
+}
+
+.weekly-records-summary {
+  margin-top: 24px;
+}
+
+.monthly-records-trend {
+  margin-bottom: 24px;
+}
+
+.monthly-records-trend .monthly-records-panel-heading {
+  align-items: center;
+}
+
+.monthly-records-chart-legend {
+  display: grid;
+  justify-items: end;
+  gap: 5px;
+  color: #78857c;
+  font-size: 10px;
+}
+
+.monthly-records-chart-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #526057;
+  font-weight: 750;
+}
+
+.monthly-records-chart-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: #43835d;
+}
+
+.monthly-records-chart-scroll {
+  overflow-x: auto;
+  padding: 4px 0 0;
+}
+
+.monthly-records-chart-plot {
+  display: grid;
+  min-width: 660px;
+  height: 232px;
+  grid-template-columns: repeat(var(--chart-columns, 31), minmax(0, 1fr));
+  align-items: stretch;
+  padding: 5px 0 0;
+  background:
+    repeating-linear-gradient(
+      to top,
+      transparent 0,
+      transparent calc(25% - 1px),
+      var(--monthly-gridline) calc(25% - 1px),
+      var(--monthly-gridline) 25%
+    );
+}
+
+.monthly-records-chart-plot.is-weekly {
+  --chart-columns: 7;
+  min-width: 0;
+}
+
+.monthly-records-chart-plot.is-monthly {
+  --chart-columns: 31;
+}
+
+.monthly-records-chart-column {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  overflow: visible;
+}
+
+.monthly-records-chart-count {
+  min-height: 12px;
+  color: #748078;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.monthly-records-chart-bar-track {
+  display: flex;
+  width: min(58%, 28px);
+  height: 160px;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.monthly-records-chart-bar {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  border-radius: 7px 7px 3px 3px;
+  background: linear-gradient(180deg, #76a783, #34784d);
+  box-shadow: 0 3px 7px rgb(40 115 74 / 12%);
+  transform: scaleY(0);
+  transform-origin: center bottom;
+  animation: monthly-records-bar-grow 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes monthly-records-bar-grow {
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.monthly-records-chart-label {
+  min-height: 13px;
+  color: #78857c;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.monthly-records-chart-plot.is-monthly .monthly-records-chart-count {
+  font-size: 8px;
+}
+
+.monthly-records-fulfillment-row {
+  gap: 14px;
+}
+
+.monthly-records-fulfillment-value {
+  display: flex;
+  min-width: min(62%, 220px);
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.monthly-records-fulfillment-track {
+  display: block;
+  width: min(100%, 150px);
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #edf2ee;
+}
+
+.monthly-records-fulfillment-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #8cb99a, #3e8056);
+  transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.monthly-records-fulfillment-value strong {
+  min-width: 20px;
+  text-align: right;
+}
+
+.weekly-records-insights {
+  margin-top: 24px;
+}
+
+.admin-monthly-records-page button:not(.admin-reviews-backdrop) {
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease,
+    transform 180ms ease;
+}
+
+.admin-monthly-records-page button:hover:not(:disabled):not(.admin-reviews-backdrop) {
+  box-shadow: 0 7px 16px rgb(29 86 55 / 17%);
+  transform: translateY(-1px);
+}
+
+.admin-monthly-records-page button:active:not(:disabled):not(.admin-reviews-backdrop) {
+  transform: scale(0.97);
+}
+
+.admin-monthly-records-page button:focus-visible,
+.admin-monthly-records-page a:focus-visible,
+.admin-monthly-records-page select:focus-visible {
+  outline: 3px solid #c17b2d;
+  outline-offset: 3px;
+}
+
+.monthly-records-month-filter select:focus-visible,
+.monthly-records-week-filter select:focus-visible {
+  border-color: #28734a;
+  box-shadow: 0 0 0 3px rgb(40 115 74 / 14%);
+}
+
+.admin-monthly-records-page.is-weekly-view
+  .monthly-records-summary:not(.weekly-records-summary),
+.admin-monthly-records-page.is-weekly-view
+  .monthly-records-trend:not(.is-weekly-trend),
+.admin-monthly-records-page.is-weekly-view
+  .monthly-records-insights:not(.weekly-records-insights),
+.admin-monthly-records-page.is-weekly-view
+  .monthly-records-ledger {
+  display: none;
+}
+
+@media (max-width: 1080px) {
+  .monthly-records-chart-plot.is-monthly {
+    min-width: 660px;
+  }
+}
+
+@media (max-width: 760px) {
+  .admin-monthly-records-page .monthly-records-toolbar {
+    gap: 16px;
+  }
+
+  .monthly-records-actions {
+    align-items: flex-end;
+  }
+
+  .monthly-records-month-filter,
+  .monthly-records-week-filter {
+    flex: 1 1 180px;
+  }
+
+  .monthly-records-month-filter select,
+  .monthly-records-week-filter select {
+    width: 100%;
+  }
+
+  .monthly-records-view-switch {
+    flex: 0 0 auto;
+  }
+
+  .monthly-records-chart-legend small {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .monthly-records-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+  }
+
+  .monthly-records-month-filter,
+  .monthly-records-week-filter {
+    min-width: 0;
+  }
+
+  .monthly-records-month-filter {
+    grid-column: 1 / -1;
+  }
+
+  .monthly-records-view-switch {
+    min-width: 0;
+    justify-content: center;
+  }
+
+  .monthly-records-view-switch button {
+    flex: 1;
+    padding-inline: 8px;
+  }
+
+  .monthly-records-week-filter {
+    grid-column: 1 / -1;
+  }
+
+  .monthly-records-refresh-button,
+  .monthly-records-print-button {
+    width: 100%;
+  }
+
+  .monthly-records-trend .monthly-records-panel-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .monthly-records-chart-legend {
+    justify-items: start;
+  }
+
+  .monthly-records-chart-plot.is-weekly {
+    min-width: 500px;
+  }
+
+  .monthly-records-fulfillment-value {
+    min-width: 55%;
+  }
+}
+
+@media print {
+  .admin-monthly-records-page .monthly-records-trend,
+  .admin-monthly-records-page .weekly-records-summary,
+  .admin-monthly-records-page .weekly-records-insights {
+    display: none !important;
+  }
+
+  .admin-monthly-records-page.is-weekly-view .monthly-records-summary,
+  .admin-monthly-records-page.is-weekly-view .monthly-records-insights,
+  .admin-monthly-records-page.is-weekly-view .monthly-records-ledger {
+    display: grid !important;
+  }
+
+  .admin-monthly-records-page.is-weekly-view .monthly-records-ledger {
+    display: block !important;
+  }
+
+  .admin-monthly-records-page.is-weekly-view .weekly-records-summary,
+  .admin-monthly-records-page.is-weekly-view .weekly-records-insights {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-monthly-records-page *,
+  .admin-monthly-records-page *::before,
+  .admin-monthly-records-page *::after {
+    animation: none !important;
+    transition-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.monthly-records-animated-screen {
+  display: inline;
+}
+
+.monthly-records-animated-print,
+.weekly-daily-print-table {
+  display: none;
+}
+
+@media print {
+  .admin-monthly-records-page,
+  .admin-monthly-records-page * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .admin-monthly-records-page,
+  .admin-monthly-records-page .admin-reviews-main,
+  .admin-monthly-records-page .monthly-records-container {
+    background: #fff !important;
+    color: #111 !important;
+  }
+
+  .admin-monthly-records-page .monthly-records-screen-header,
+  .admin-monthly-records-page .monthly-screen-controls,
+  .admin-monthly-records-page .monthly-records-error,
+  .admin-monthly-records-page .admin-reviews-sidebar,
+  .admin-monthly-records-page .admin-reviews-backdrop,
+  .admin-monthly-records-page .admin-reviews-mobile-toggle,
+  .admin-monthly-records-page .admin-reviews-profile,
+  .admin-monthly-records-page .monthly-records-trend,
+  .admin-monthly-records-page .weekly-records-summary,
+  .admin-monthly-records-page .weekly-records-insights,
+  .admin-monthly-records-page .weekly-daily-print-table,
+  .admin-monthly-records-page .monthly-records-animated-screen {
+    display: none !important;
+  }
+
+  .admin-monthly-records-page .monthly-records-print-header {
+    display: none !important;
+    break-inside: avoid;
+  }
+
+  .admin-monthly-records-page:not(.is-weekly-view) .monthly-print-header,
+  .admin-monthly-records-page.is-weekly-view .weekly-print-header {
+    display: block !important;
+  }
+
+  .admin-monthly-records-page .monthly-records-animated-print {
+    display: inline !important;
+  }
+
+  .admin-monthly-records-page.is-weekly-view
+    .monthly-records-summary:not(.weekly-records-summary),
+  .admin-monthly-records-page.is-weekly-view
+    .monthly-records-insights:not(.weekly-records-insights),
+  .admin-monthly-records-page.is-weekly-view
+    .monthly-records-ledger {
+    display: none !important;
+  }
+
+  .admin-monthly-records-page.is-weekly-view .weekly-records-summary {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .admin-monthly-records-page.is-weekly-view .weekly-records-insights {
+    display: grid !important;
+    grid-template-columns: 1.6fr 1fr;
+  }
+
+  .admin-monthly-records-page.is-weekly-view .weekly-daily-print-table {
+    display: block !important;
+    margin-bottom: 12px;
+  }
+
+  .admin-monthly-records-page .monthly-records-card,
+  .admin-monthly-records-page .monthly-records-panel,
+  .admin-monthly-records-page .monthly-records-ledger {
+    background: #fff !important;
+    color: #111 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+
+  .admin-monthly-records-page .monthly-records-card-icon,
+  .admin-monthly-records-page .monthly-records-fulfillment-track,
+  .admin-monthly-records-page .monthly-records-fulfillment-track > span {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .admin-monthly-records-page .monthly-records-table tr,
+  .admin-monthly-records-page .monthly-records-fulfillment-row {
+    break-inside: avoid;
+  }
+
+  .admin-monthly-records-page .monthly-records-animated-print {
+    color: inherit;
+  }
+}

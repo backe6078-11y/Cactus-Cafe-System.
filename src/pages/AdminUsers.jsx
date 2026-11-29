@@ -190,6 +190,8 @@ function AdminUsers() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [verifiedRole, setVerifiedRole] = useState(null);
+  const [profileName, setProfileName] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [blockedPhones, setBlockedPhones] = useState([]);
@@ -302,6 +304,8 @@ function AdminUsers() {
     const unsubscribe = onAuthStateChanged(
       auth,
       async (currentUser) => {
+        setVerifiedRole(null);
+        setProfileName("");
         if (!currentUser) {
           navigate("/login", { replace: true });
           return;
@@ -324,6 +328,14 @@ function AdminUsers() {
             currentUserSnapshot.data();
 
           const userRole = getEffectiveRole(currentUserData);
+          setVerifiedRole(userRole);
+          const currentProfileName = [
+            currentUserData.fullName,
+            currentUserData.name,
+            currentUser.displayName,
+            currentUser.email,
+          ].find((name) => typeof name === "string" && name.trim()) || "";
+          setProfileName(currentProfileName.trim());
 
           if (userRole !== "admin") {
             alert("Access denied. Admin account required.");
@@ -623,6 +635,15 @@ function AdminUsers() {
       setRefreshing(false);
     }
   };
+
+  const profileRoleLabel = verifiedRole === "admin"
+    ? "Admin"
+    : verifiedRole === "staff"
+      ? "Staff"
+      : loading
+        ? "Verifying..."
+        : "Role unavailable";
+  const displayProfileName = profileName || "Cafe Admin";
 
   const handleUnblockPhone = async (phone) => {
     if (!window.confirm(`Unblock ${phone} and allow it to be used again?`)) {
@@ -936,8 +957,32 @@ function AdminUsers() {
               onClick={handleRefresh}
               disabled={refreshing}
             >
-              {refreshing ? "Refreshing..." : "↻ Refresh"}
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={refreshing ? "is-refreshing" : ""}
+                aria-hidden="true"
+              >
+                <path d="M16.5 8A6.7 6.7 0 0 0 4.7 5.4L3.5 7" />
+                <path d="M3.5 3.5V7h3.5M3.5 12a6.7 6.7 0 0 0 11.8 2.6l1.2-1.6" />
+                <path d="M16.5 16.5V13H13" />
+              </svg>
+              {refreshing ? "Refreshing..." : "Refresh"}
             </button>
+          </div>
+
+          <div className="admin-users-profile">
+            <span className="admin-users-profile-avatar" aria-hidden="true">
+              {displayProfileName.slice(0, 1).toUpperCase()}
+            </span>
+            <span className="admin-users-profile-copy">
+              <strong>{displayProfileName}</strong>
+              <small>{profileRoleLabel}</small>
+            </span>
           </div>
         </header>
 
@@ -948,7 +993,7 @@ function AdminUsers() {
         <section className="users-metrics-grid" aria-label="Customer security summary">
           <button
             type="button"
-            className={`users-metric-card${
+            className={`users-metric-card metric-customers${
               activeSummaryCard === "customers" ? " is-selected" : ""
             }${pulsingSummaryCard === "customers" ? " is-pulsing" : ""}`}
             aria-pressed={activeSummaryCard === "customers"}

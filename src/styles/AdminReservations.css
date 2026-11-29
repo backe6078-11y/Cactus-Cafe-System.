@@ -578,6 +578,8 @@
 }
 
 .admin-reservation-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
   overflow: hidden;
   border: 1px solid var(--reservation-border);
   border-radius: 21px;

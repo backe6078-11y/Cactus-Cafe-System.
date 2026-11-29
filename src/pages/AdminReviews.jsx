@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   collection,
   doc,
@@ -114,13 +120,20 @@ function AdminReviews() {
 
   const [reviews, setReviews] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [userRole, setUserRole] = useState(null);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshPulseActive, setRefreshPulseActive] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   const [searchTerm, setSearchTerm] = useState("");
+  const refreshPulseTimeoutRef = useRef(null);
+
+  useEffect(() => () => {
+    window.clearTimeout(refreshPulseTimeoutRef.current);
+  }, []);
 
   const loadReviews = useCallback(async () => {
     try {
@@ -235,6 +248,8 @@ function AdminReviews() {
     const unsubscribe = onAuthStateChanged(
       auth,
       async (currentUser) => {
+        setUserRole(null);
+        setLoading(true);
         if (!currentUser) {
           navigate("/login", { replace: true });
           return;
@@ -256,6 +271,7 @@ function AdminReviews() {
           const userData = userSnapshot.data();
 
           const userRole = getEffectiveRole(userData);
+          setUserRole(userRole);
 
           if (userRole !== "admin") {
             alert("Access denied. Admin account required.");
@@ -332,6 +348,12 @@ function AdminReviews() {
   const handleRefresh = async () => {
     try {
       setRefreshing(true);
+      setRefreshPulseActive(true);
+      window.clearTimeout(refreshPulseTimeoutRef.current);
+      refreshPulseTimeoutRef.current = window.setTimeout(() => {
+        setRefreshPulseActive(false);
+        refreshPulseTimeoutRef.current = null;
+      }, 550);
       setNotice("");
       const restoredCount = await loadReviews();
       if (restoredCount !== null && restoredCount === 0) {
@@ -341,6 +363,14 @@ function AdminReviews() {
       setRefreshing(false);
     }
   };
+
+  const profileRoleLabel = userRole === "admin"
+    ? "Admin"
+    : userRole === "staff"
+      ? "Staff"
+      : loading
+        ? "Verifying..."
+        : "Role unavailable";
 
   const handleLogout = async () => {
     if (loggingOut) return;
@@ -357,7 +387,7 @@ function AdminReviews() {
   };
 
   return (
-    <main className="admin-reviews-page">
+    <main className="admin-reviews-page reviews-management-page">
       {mobileNavigationOpen && (
         <button
           type="button"
@@ -444,6 +474,7 @@ function AdminReviews() {
               <button
                 type="button"
                 className="admin-refresh-button"
+                aria-label={refreshing ? "Refreshing reviews" : "Refresh reviews"}
                 onClick={handleRefresh}
                 disabled={refreshing}
               >
@@ -454,6 +485,7 @@ function AdminReviews() {
                   strokeWidth="1.8"
                   strokeLinecap="round"
                   strokeLinejoin="round"
+                  className={refreshPulseActive ? "is-refreshing" : ""}
                   aria-hidden="true"
                 >
                   <path d="M16.5 8A6.7 6.7 0 0 0 4.7 5.4L3.5 7" />
@@ -477,7 +509,7 @@ function AdminReviews() {
                 <strong>
                   {auth.currentUser?.displayName || "Cafe Admin"}
                 </strong>
-                <small>Staff</small>
+                <small>{profileRoleLabel}</small>
               </span>
             </div>
           </header>

@@ -1,5 +1,9 @@
 import { useState } from "react";
 import SiteFooter from "../components/SiteFooter";
+import {
+  CAFE_CONTACT_PHONE,
+  CAFE_CONTACT_PHONE_TEL,
+} from "../constants/cafeInfo.js";
 import "../styles/AboutPage.css";
 
 // Edit the copy and image URLs here; replace sample gallery photos with café photos.
@@ -270,6 +274,12 @@ function AboutPage() {
             <article className="about-location-card">
               <p className="about-eyebrow">OPERATING HOURS</p>
               <p>{aboutContent.location.operatingHours}</p>
+            </article>
+            <article className="about-location-card about-contact-card">
+              <p className="about-eyebrow">STAFF CONTACT</p>
+              <a href={CAFE_CONTACT_PHONE_TEL}>
+                {CAFE_CONTACT_PHONE}
+              </a>
             </article>
             <a
               className="about-button about-button-primary about-directions-link"

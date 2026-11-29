@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { signOut } from "firebase/auth";
 import {
   doc,
@@ -37,6 +37,14 @@ function AdminDeliverySettings() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [logoutError, setLogoutError] = useState("");
+  const [pulsingToggleKey, setPulsingToggleKey] = useState("");
+  const togglePulseTimeoutRef = useRef(null);
+  const togglePulseFrameRef = useRef(null);
+
+  useEffect(() => () => {
+    window.clearTimeout(togglePulseTimeoutRef.current);
+    window.cancelAnimationFrame(togglePulseFrameRef.current);
+  }, []);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -161,6 +169,25 @@ function AdminDeliverySettings() {
   };
 
   const profileName = user?.displayName || user?.email || "Cafe Admin";
+  const handleToggleChange = (key, enabled) => {
+    if (key === "deliveryEnabled") {
+      setDeliveryEnabled(enabled);
+    } else {
+      setDisableSundayDelivery(enabled);
+    }
+
+    window.clearTimeout(togglePulseTimeoutRef.current);
+    window.cancelAnimationFrame(togglePulseFrameRef.current);
+    setPulsingToggleKey("");
+    togglePulseFrameRef.current = window.requestAnimationFrame(() => {
+      setPulsingToggleKey(key);
+      togglePulseFrameRef.current = null;
+      togglePulseTimeoutRef.current = window.setTimeout(() => {
+        setPulsingToggleKey("");
+      }, 380);
+    });
+    setSuccessMessage("");
+  };
 
   return (
     <main className="admin-reviews-page delivery-settings-page">
@@ -261,83 +288,153 @@ function AdminDeliverySettings() {
             className="delivery-settings-card"
             aria-labelledby="delivery-availability-title"
           >
-            <div className="delivery-settings-copy">
+            <div className="delivery-settings-overview">
               <p className="admin-reviews-eyebrow">ORDER AVAILABILITY</p>
-              <h2 id="delivery-availability-title">Delivery orders</h2>
-              <p>
-                Turn Delivery off to make it unavailable on every day,
-                including Sundays.
+              <h2 id="delivery-availability-title">
+                Delivery &amp; Schedule Overview
+              </h2>
+              <p className="delivery-settings-overview-copy">
+                A live snapshot of your delivery channels and weekly schedule.
               </p>
+              <div className="delivery-settings-status-list">
+                <span
+                  className={`delivery-settings-status-pill ${
+                    deliveryEnabled ? "is-active" : "is-paused"
+                  }${pulsingToggleKey === "deliveryEnabled" ? " is-pulsing" : ""}`}
+                >
+                  <span aria-hidden="true" />
+                  {deliveryEnabled ? "Delivery Active" : "Delivery Paused"}
+                </span>
+                <span
+                  className={`delivery-settings-status-pill ${
+                    disableSundayDelivery ? "is-paused" : "is-active"
+                  }${pulsingToggleKey === "disableSundayDelivery" ? " is-pulsing" : ""}`}
+                >
+                  <span aria-hidden="true" />
+                  <span>
+                    <strong>
+                      {disableSundayDelivery ? "Sundays Blocked" : "Sundays Open"}
+                    </strong>
+                    <small>• Asia/Manila</small>
+                  </span>
+                </span>
+              </div>
               <p className="delivery-settings-note">
-                Takeout and Dine-in remain available when Delivery is off.
+                Take-Out and Dine-In remain available when Delivery is off.
               </p>
             </div>
 
-            <label className="delivery-settings-toggle">
-              <input
-                type="checkbox"
-                checked={deliveryEnabled}
-                disabled={settingsLoading || saving}
-                onChange={(event) => {
-                  setDeliveryEnabled(event.target.checked);
-                  setSuccessMessage("");
-                }}
-              />
-              <span>Enable Delivery orders</span>
-            </label>
-
-            <div className="delivery-settings-copy">
-              <h2 id="sunday-delivery-title">Sunday schedule</h2>
-              <p>
-                This schedule uses the Asia/Manila timezone. When enabled,
-                customers cannot submit Delivery orders on Sundays.
-              </p>
-            </div>
-
-            <label className="delivery-settings-toggle">
-              <input
-                type="checkbox"
-                checked={disableSundayDelivery}
-                disabled={settingsLoading || saving}
-                onChange={(event) => {
-                  setDisableSundayDelivery(event.target.checked);
-                  setSuccessMessage("");
-                }}
-              />
-              <span>Disable Sunday delivery</span>
-            </label>
-
-            {settingsLoading && (
-              <p className="delivery-settings-feedback" role="status">
-                Loading current setting...
-              </p>
-            )}
-            {errorMessage && (
-              <p className="delivery-settings-feedback is-error" role="alert">
-                {errorMessage}
-              </p>
-            )}
-            {successMessage && (
-              <p className="delivery-settings-feedback" role="status">
-                {successMessage}
-              </p>
-            )}
-            {logoutError && (
-              <p className="delivery-settings-feedback is-error" role="alert">
-                {logoutError}
-              </p>
-            )}
-
-            <div className="delivery-settings-actions">
-              <button
-                type="button"
-                className="admin-refresh-button"
-                disabled={settingsLoading || saving}
-                onClick={handleSave}
+            <div className="delivery-settings-controls">
+              <label
+                className={`delivery-settings-control ${
+                  deliveryEnabled ? "is-enabled" : "is-paused"
+                }${pulsingToggleKey === "deliveryEnabled" ? " is-pulsing" : ""}`}
               >
-                {saving ? "Saving..." : "Save setting"}
-              </button>
+                <input
+                  type="checkbox"
+                  checked={deliveryEnabled}
+                  disabled={settingsLoading || saving}
+                  onChange={(event) =>
+                    handleToggleChange("deliveryEnabled", event.target.checked)
+                  }
+                />
+                <span className="delivery-settings-switch" aria-hidden="true">
+                  <span />
+                </span>
+                <span className="delivery-settings-control-copy">
+                  <span className="delivery-settings-control-heading">
+                    <strong>Enable Delivery orders</strong>
+                    <span
+                      className={`delivery-settings-badge ${
+                        deliveryEnabled ? "is-active" : "is-paused"
+                      }${pulsingToggleKey === "deliveryEnabled" ? " is-pulsing" : ""}`}
+                    >
+                      {deliveryEnabled ? "Active" : "Paused"}
+                    </span>
+                  </span>
+                  <small>
+                    {deliveryEnabled
+                      ? "Customers can place delivery orders every day, subject to the Sunday schedule."
+                      : "Delivery orders are unavailable on every day, including Sundays."}
+                  </small>
+                </span>
+              </label>
+
+              <label
+                className={`delivery-settings-control ${
+                  disableSundayDelivery ? "is-paused" : "is-enabled"
+                }${pulsingToggleKey === "disableSundayDelivery" ? " is-pulsing" : ""}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={disableSundayDelivery}
+                  disabled={settingsLoading || saving}
+                  onChange={(event) =>
+                    handleToggleChange(
+                      "disableSundayDelivery",
+                      event.target.checked,
+                    )
+                  }
+                />
+                <span className="delivery-settings-switch" aria-hidden="true">
+                  <span />
+                </span>
+                <span className="delivery-settings-control-copy">
+                  <span className="delivery-settings-control-heading">
+                    <strong>Disable Sunday delivery</strong>
+                    <span
+                      className={`delivery-settings-badge ${
+                        disableSundayDelivery ? "is-paused" : "is-active"
+                      }${pulsingToggleKey === "disableSundayDelivery" ? " is-pulsing" : ""}`}
+                    >
+                      {disableSundayDelivery ? "Blocked" : "Open"}
+                    </span>
+                  </span>
+                  <small>
+                    This schedule follows Asia/Manila time. When enabled,
+                    customers cannot submit Delivery orders on Sundays.
+                  </small>
+                </span>
+              </label>
             </div>
+
+            <footer className="delivery-settings-footer">
+              <div className="delivery-settings-footer-copy">
+                <p className="delivery-settings-helper">
+                  Review your delivery settings, then save to publish changes.
+                </p>
+                {settingsLoading && (
+                  <p className="delivery-settings-feedback" role="status">
+                    Loading current setting...
+                  </p>
+                )}
+                {errorMessage && (
+                  <p className="delivery-settings-feedback is-error" role="alert">
+                    {errorMessage}
+                  </p>
+                )}
+                {successMessage && (
+                  <p className="delivery-settings-feedback" role="status">
+                    {successMessage}
+                  </p>
+                )}
+                {logoutError && (
+                  <p className="delivery-settings-feedback is-error" role="alert">
+                    {logoutError}
+                  </p>
+                )}
+              </div>
+              <div className="delivery-settings-actions">
+                <button
+                  type="button"
+                  className="admin-refresh-button"
+                  disabled={settingsLoading || saving}
+                  onClick={handleSave}
+                >
+                  {saving ? "Saving..." : "Save setting"}
+                </button>
+              </div>
+            </footer>
           </section>
         </div>
       </div>

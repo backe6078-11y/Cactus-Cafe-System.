@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   collection,
   doc,
@@ -118,15 +125,16 @@ const compressMenuImage = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-const MenuCardImage = ({ item, imageFitMode, onPreview }) => {
+const MenuCardImage = memo(({ item, imageFitMode, onPreview }) => {
   const [imageFailed, setImageFailed] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
   const imageUrl = typeof item.imageUrl === "string" ? item.imageUrl.trim() : "";
   const imagePosition = normalizeImagePosition(item.imagePosition);
 
   return (
     <button
       type="button"
-      className="menu-card-image"
+      className={`menu-card-image${imageUrl && !imageFailed && !imageLoaded ? " image-loading" : ""}`}
       disabled={!imageUrl || imageFailed}
       aria-label={`View full photo of ${item.name || "menu item"}`}
       aria-haspopup="dialog"
@@ -137,9 +145,14 @@ const MenuCardImage = ({ item, imageFitMode, onPreview }) => {
           className={imageFitMode === "cover" ? "fill-frame" : "fit-full-photo"}
           src={imageUrl}
           alt=""
+          width="800"
+          height="600"
+          loading="lazy"
+          decoding="async"
           style={imageFitMode === "cover" ? {
             objectPosition: `${imagePosition.x}% ${imagePosition.y}%`,
           } : undefined}
+          onLoad={() => setImageLoaded(true)}
           onError={() => setImageFailed(true)}
         />
       ) : (
@@ -160,7 +173,7 @@ const MenuCardImage = ({ item, imageFitMode, onPreview }) => {
       )}
     </button>
   );
-};
+});
 
 function AdminMenu() {
   const navigate = useNavigate();
@@ -828,10 +841,10 @@ function AdminMenu() {
     }
   };
 
-  const handleImagePreview = (item) => {
+  const handleImagePreview = useCallback((item) => {
     setPreviewImageFailed(false);
     setPreviewItem(item);
-  };
+  }, []);
 
   const imagePreviewSource = localImagePreviewUrl
     || (typeof imageUrl === "string" ? imageUrl.trim() : "");
@@ -1307,6 +1320,10 @@ function AdminMenu() {
                         <img
                           src={imagePreviewSource}
                           alt="Selected product preview"
+                          width="800"
+                          height="600"
+                          loading="eager"
+                          decoding="async"
                           style={{
                             objectPosition: `${imagePosition.x}% ${imagePosition.y}%`,
                           }}
@@ -1775,6 +1792,10 @@ function AdminMenu() {
                 <img
                   src={previewItem.imageUrl}
                   alt={previewItem.name || "Menu item"}
+                  width="800"
+                  height="600"
+                  loading="eager"
+                  decoding="async"
                   onError={() => setPreviewImageFailed(true)}
                 />
               )}
