@@ -1,9 +1,11 @@
 import process from "node:process";
 
-const FIREBASE_ORIGIN_SUFFIXES = [".web.app", ".firebaseapp.com"];
 const LOCAL_DEVELOPMENT_ORIGINS = new Set([
   "http://localhost:5173",
   "http://127.0.0.1:5173",
+]);
+const REQUIRED_ORIGINS = new Set([
+  "https://cactus-cafev1.web.app",
 ]);
 
 function parseOrigin(value) {
@@ -34,17 +36,13 @@ function isAllowedOrigin(origin) {
     .filter(Boolean);
   if (
     configuredOrigins.includes(parsedOrigin)
+    || REQUIRED_ORIGINS.has(parsedOrigin)
     || LOCAL_DEVELOPMENT_ORIGINS.has(parsedOrigin)
   ) {
     return true;
   }
 
-  const hostname = new URL(parsedOrigin).hostname;
-  return FIREBASE_ORIGIN_SUFFIXES.some((suffix) => (
-    hostname.endsWith(suffix)
-    && hostname.length > suffix.length
-    && new URL(parsedOrigin).protocol === "https:"
-  ));
+  return false;
 }
 
 export function handleCors(req, res) {
