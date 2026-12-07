@@ -2435,3 +2435,43 @@
     transition: none;
   }
 }
+
+.order-qr-show-button {
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--orders-green);
+  border-radius: 999px;
+  background: var(--orders-green);
+  color: var(--orders-surface);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 850;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    color 160ms ease,
+    transform 160ms ease;
+}
+
+.order-qr-show-button:hover {
+  background: var(--orders-green-dark);
+  transform: translateY(-1px);
+}
+
+.order-qr-show-button:focus-visible {
+  outline: 3px solid var(--orders-orange);
+  outline-offset: 3px;
+}
+
+@media (max-width: 700px) {
+  .order-qr-show-button {
+    min-height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .order-qr-show-button {
+    transition: none;
+  }
+}

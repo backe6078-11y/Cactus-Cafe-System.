@@ -21,7 +21,6 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/Authcontext";
 import { useCart } from "../context/CartContext";
 import { auth, db } from "../services/firebase";
-import SiteFooter from "../components/SiteFooter";
 import "../styles/MenuPage.css";
 
 const formatPrice = (price) =>
@@ -217,9 +216,24 @@ function ProductCard({
 
 const MemoProductCard = memo(ProductCard);
 
-function SizeSelector({ item, selectedSize, onSelectSize }) {
+function SizeSelector({
+  item,
+  selectedSize,
+  onSelectSize,
+  onSelectingSizeChange,
+}) {
   return (
-    <div className="size-selector" role="group" aria-label={`${item.name} size`}>
+    <div
+      className="size-selector"
+      role="group"
+      aria-label={`${item.name} size`}
+      onFocus={() => onSelectingSizeChange?.(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          onSelectingSizeChange?.(false);
+        }
+      }}
+    >
       {drinkSizes.map((size) => (
         <button
           key={size}
@@ -287,6 +301,11 @@ function FeaturedHero({
   isFavorite,
   isFavoritePending,
   onToggleFavorite,
+  isImageLoaded,
+  onImageLoad,
+  onSelectingSizeChange,
+  onTouchStart,
+  onTouchEnd,
   isActive,
   slideDirection,
   slideKey,
@@ -308,6 +327,9 @@ function FeaturedHero({
       aria-labelledby={`featured-hero-title-${slideKey}`}
       aria-hidden={!isActive}
       inert={!isActive}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchEnd}
     >
       <div className="featured-hero-copy">
         <p className="menu-eyebrow">FEATURED FAVORITE</p>
@@ -328,7 +350,9 @@ function FeaturedHero({
           </strong>
         </div>
 
-        <div className="featured-hero-actions">
+        <div
+          className={`featured-hero-actions${sizePrices ? " has-size-selector" : ""}`}
+        >
           <FavoriteToggleButton
             item={item}
             isFavorite={isFavorite}
@@ -341,6 +365,9 @@ function FeaturedHero({
                 item={item}
                 selectedSize={selectedSize}
                 onSelectSize={setSelectedSize}
+                onSelectingSizeChange={(isSelecting) =>
+                  onSelectingSizeChange(isSelecting)
+                }
               />
             )}
             <AddToCartButton
@@ -360,6 +387,7 @@ function FeaturedHero({
       <div className="featured-hero-media">
         {imageUrl && failedImageUrl !== imageUrl ? (
           <img
+            className={isImageLoaded ? "is-loaded" : ""}
             src={imageUrl}
             alt={item.name || "Featured café menu item"}
             width="900"
@@ -369,6 +397,7 @@ function FeaturedHero({
             style={{
               objectPosition: `${imagePosition.x}% ${imagePosition.y}%`,
             }}
+            onLoad={() => onImageLoad(imageUrl)}
             onError={() => setFailedImageUrl(imageUrl)}
           />
         ) : (
@@ -379,6 +408,12 @@ function FeaturedHero({
           >
             <span aria-hidden="true">☕</span>
           </div>
+        )}
+        {imageUrl && failedImageUrl !== imageUrl && (
+          <div
+            className={`featured-hero-image-skeleton${isImageLoaded ? " is-loaded" : ""}`}
+            aria-hidden="true"
+          />
         )}
         <div className="featured-hero-image-caption">
           <span className="status-dot" />
@@ -399,8 +434,28 @@ function FeaturedHeroCarousel({
   const [activeIndex, setActiveIndex] = useState(0);
   const [slideDirection, setSlideDirection] = useState("right");
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [loadedImages, setLoadedImages] = useState(() => new Set());
+  const [isHovered, setIsHovered] = useState(false);
+  const [isTouching, setIsTouching] = useState(false);
+  const [isSelectingSize, setIsSelectingSize] = useState(false);
+  const [isDocumentVisible, setIsDocumentVisible] = useState(
+    () => !document.hidden
+  );
+  const [autoAdvanceKey, setAutoAdvanceKey] = useState(0);
   const activeIndexRef = useRef(0);
   const activeItem = items[activeIndex];
+  const activeImageUrl =
+    typeof activeItem.imageUrl === "string" ? activeItem.imageUrl.trim() : "";
+
+  const markImageLoaded = useCallback((imageUrl) => {
+    if (!imageUrl) return;
+    setLoadedImages((loaded) => {
+      if (loaded.has(imageUrl)) return loaded;
+      const next = new Set(loaded);
+      next.add(imageUrl);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const motionPreference = window.matchMedia(
@@ -417,20 +472,82 @@ function FeaturedHeroCarousel({
   }, []);
 
   useEffect(() => {
+    const updateDocumentVisibility = () =>
+      setIsDocumentVisible(!document.hidden);
+
+    document.addEventListener("visibilitychange", updateDocumentVisibility);
+    updateDocumentVisibility();
+
+    return () =>
+      document.removeEventListener(
+        "visibilitychange",
+        updateDocumentVisibility
+      );
+  }, []);
+
+  useEffect(() => {
     if (items.length < 2 || prefersReducedMotion) return undefined;
 
-    const intervalId = window.setInterval(() => {
+    if (
+      isHovered
+      || isTouching
+      || isSelectingSize
+      || !isDocumentVisible
+    ) {
+      return undefined;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      if (document.hidden) return;
       const currentIndex = activeIndexRef.current;
       const nextIndex = (currentIndex + 1) % items.length;
       activeIndexRef.current = nextIndex;
       setSlideDirection("right");
       setActiveIndex(nextIndex);
-    }, 3000);
+    }, 6000);
 
-    return () => window.clearInterval(intervalId);
-  }, [items.length, prefersReducedMotion]);
+    return () => window.clearTimeout(timeoutId);
+  }, [
+    activeIndex,
+    autoAdvanceKey,
+    isDocumentVisible,
+    isHovered,
+    isSelectingSize,
+    isTouching,
+    items.length,
+    prefersReducedMotion,
+  ]);
+
+  useEffect(() => {
+    if (items.length < 2) return undefined;
+
+    const adjacentIndexes = new Set([
+      (activeIndex - 1 + items.length) % items.length,
+      (activeIndex + 1) % items.length,
+    ]);
+    const preloadedImages = [];
+
+    adjacentIndexes.forEach((index) => {
+      const item = items[index];
+      const imageUrl =
+        typeof item.imageUrl === "string" ? item.imageUrl.trim() : "";
+      if (!imageUrl || loadedImages.has(imageUrl)) return;
+
+      const image = new Image();
+      image.onload = () => markImageLoaded(imageUrl);
+      image.src = imageUrl;
+      preloadedImages.push(image);
+    });
+
+    return () => {
+      preloadedImages.forEach((image) => {
+        image.onload = null;
+      });
+    };
+  }, [activeIndex, items, loadedImages, markImageLoaded]);
 
   const showItem = (index) => {
+    setAutoAdvanceKey((key) => key + 1);
     if (index === activeIndex) return;
 
     activeIndexRef.current = index;
@@ -452,6 +569,8 @@ function FeaturedHeroCarousel({
       role="region"
       aria-label="Featured menu items"
       aria-roledescription="carousel"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
     >
       <div className="featured-hero-viewport">
         <FeaturedHero
@@ -461,6 +580,11 @@ function FeaturedHeroCarousel({
           isFavorite={favoriteIds.has(activeItem.id)}
           isFavoritePending={pendingFavoriteIds.has(activeItem.id)}
           onToggleFavorite={onToggleFavorite}
+          isImageLoaded={loadedImages.has(activeImageUrl)}
+          onImageLoad={markImageLoaded}
+          onSelectingSizeChange={setIsSelectingSize}
+          onTouchStart={() => setIsTouching(true)}
+          onTouchEnd={() => setIsTouching(false)}
           isActive
           slideDirection={slideDirection}
           slideKey={activeItem.id}
@@ -757,7 +881,6 @@ function MenuPage() {
             ))}
           </section>
         </main>
-        <SiteFooter />
       </>
     );
   }
@@ -780,7 +903,6 @@ function MenuPage() {
             </button>
           </section>
         </main>
-        <SiteFooter />
       </>
     );
   }
@@ -890,7 +1012,6 @@ function MenuPage() {
         )}
 
       </main>
-      <SiteFooter />
     </>
   );
 }

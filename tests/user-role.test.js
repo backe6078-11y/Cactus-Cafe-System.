@@ -7,6 +7,7 @@ test("normalizes the supported explicit roles", () => {
   assert.equal(getEffectiveRole({ role: " ADMIN " }), "admin");
   assert.equal(getEffectiveRole({ role: "staff" }), "staff");
   assert.equal(getEffectiveRole({ role: "customer" }), "customer");
+  assert.equal(getEffectiveRole({ role: "rider" }), "rider");
 });
 
 test("falls back to admin only for the legacy admin flag", () => {

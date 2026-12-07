@@ -56,6 +56,13 @@ service cloud.firestore {
           .data.get("role", null).lower() == "staff";
     }
 
+    function isRider() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid))
+          .data.role == "rider";
+    }
+
     function isCustomer() {
       return signedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
@@ -404,6 +411,97 @@ service cloud.firestore {
         && data.isRead == false
         && data.createdAt is timestamp
         && data.createdAt == request.time;
+    }
+
+    function validRiderDeliveryOrderChange(before, after) {
+      let changed = after.diff(before).affectedKeys();
+      return isRider()
+        && before.orderType == "delivery"
+        && before.assignedRiderId == request.auth.uid
+        && after.assignedRiderId == request.auth.uid
+        && changed.hasOnly([
+          "status",
+          "pickedUpAt",
+          "deliveredAt",
+          "deliveryNotes",
+          "updatedAt"
+        ])
+        && changed.hasAll(["updatedAt"])
+        && after.updatedAt == request.time
+        && (
+          !changed.hasAny(["deliveryNotes"])
+          || (
+            after.deliveryNotes is string
+            && after.deliveryNotes.size() <= 500
+          )
+        )
+        && (
+          (
+            before.status in [
+              "Ready",
+              "Ready for Pickup",
+              "Ready for Delivery"
+            ]
+            && after.status == "Out for Delivery"
+            && changed.hasAll(["status", "pickedUpAt"])
+            && changed.hasOnly([
+              "status",
+              "pickedUpAt",
+              "deliveryNotes",
+              "updatedAt"
+            ])
+            && after.pickedUpAt == request.time
+          )
+          || (
+            before.status == "Out for Delivery"
+            && after.status in ["Delivered", "Completed"]
+            && changed.hasAll(["status", "deliveredAt"])
+            && changed.hasOnly([
+              "status",
+              "deliveredAt",
+              "deliveryNotes",
+              "updatedAt"
+            ])
+            && after.deliveredAt == request.time
+          )
+          || (
+            before.status == "Out for Delivery"
+            && after.status == before.status
+            && changed.hasAll(["deliveryNotes", "updatedAt"])
+            && changed.hasOnly(["deliveryNotes", "updatedAt"])
+          )
+        );
+    }
+
+    function validRiderDeliveryNotification(data) {
+      return isRider()
+        && data is map
+        && data.keys().hasAny(["itemId"])
+        && data.itemId is string
+        && validNotification(data)
+        && data.type == "order"
+        && exists(
+          /databases/$(database)/documents/orders/$(data.itemId)
+        )
+        && existsAfter(
+          /databases/$(database)/documents/orders/$(data.itemId)
+        )
+        && data.userId == getAfter(
+          /databases/$(database)/documents/orders/$(data.itemId)
+        ).data.customerId
+        && get(
+          /databases/$(database)/documents/orders/$(data.itemId)
+        ).data.status != getAfter(
+          /databases/$(database)/documents/orders/$(data.itemId)
+        ).data.status
+        && validRiderDeliveryOrderChange(
+          get(
+            /databases/$(database)/documents/orders/$(data.itemId)
+          ).data,
+          getAfter(
+            /databases/$(database)/documents/orders/$(data.itemId)
+          ).data
+        );
     }
 
     function validRequestItem(item) {
@@ -867,22 +965,13 @@ service cloud.firestore {
         );
     }
 
-    function validAdminReviewModeration() {
+    function validAdminReviewVisibilityUpdate() {
       let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
       return isAdmin()
-        && changedKeys.hasOnly([
-          "status",
-          "moderatedAt",
-          "moderatedBy"
-        ])
-        && changedKeys.hasAny(["status"])
-        && request.resource.data.status in [
-          "Pending",
-          "Approved",
-          "Rejected"
-        ]
-        && request.resource.data.moderatedAt == request.time
-        && request.resource.data.moderatedBy == request.auth.uid;
+        && changedKeys.hasOnly(["isHidden", "updatedAt"])
+        && changedKeys.hasAll(["isHidden", "updatedAt"])
+        && request.resource.data.isHidden is bool
+        && request.resource.data.updatedAt == request.time;
     }
 
     function menuPath(menuItemId) {
@@ -1592,6 +1681,71 @@ service cloud.firestore {
         );
     }
 
+    function isOnDutyRider(riderId, riderName) {
+      return riderId is string
+        && riderId.size() > 0
+        && riderId.matches("[^/]+")
+        && validText(riderName, 120)
+        && exists(
+          /databases/$(database)/documents/users/$(riderId)
+        )
+        && get(
+          /databases/$(database)/documents/users/$(riderId)
+        ).data.get("role", null) == "rider"
+        && get(
+          /databases/$(database)/documents/users/$(riderId)
+        ).data.get("Name", null) == riderName
+        && get(
+          /databases/$(database)/documents/users/$(riderId)
+        ).data.get("isAvailable", false) == true;
+    }
+
+    function validRiderAssignmentUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let previousStatus = resource.data.get("status", "Pending");
+      return isAdminOrStaff()
+        && (
+          resource.data.get("orderType", null) == "delivery"
+          || resource.data.get("fulfillmentType", null) == "delivery"
+        )
+        && isOnDutyRider(
+          request.resource.data.get("assignedRiderId", null),
+          request.resource.data.get("assignedRiderName", null)
+        )
+        && changed.hasOnly([
+          "assignedRiderId",
+          "assignedRiderName",
+          "assignedAt",
+          "status"
+        ])
+        && changed.hasAll(["assignedRiderId", "assignedAt"])
+        && request.resource.data.assignedAt == request.time
+        && (
+          !resource.data.keys().hasAny(["pickedUpAt"])
+          || resource.data.get("pickedUpAt", null) == null
+        )
+        && previousStatus in [
+          "Pending",
+          "Confirmed",
+          "Preparing",
+          "Ready",
+          "Ready for Pickup",
+          "Ready for Delivery"
+        ]
+        && (
+          (
+            previousStatus in ["Pending", "Preparing"]
+            && changed.hasAny(["status"])
+            && request.resource.data.status == "Ready for Delivery"
+          )
+          || (
+            !(previousStatus in ["Pending", "Preparing"])
+            && !changed.hasAny(["status"])
+            && request.resource.data.status == previousStatus
+          )
+        );
+    }
+
     function validCashPaymentUpdate() {
       return isAdminOrStaff()
         && resource.data.paymentMethod == "cash"
@@ -2027,7 +2181,11 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if request.auth != null
         && (request.auth.uid == userId
-          || isAdmin());
+          || isAdmin()
+          || (
+            (isAdmin() || isStaff())
+            && resource.data.role == "rider"
+          ));
 
       allow create: if request.auth != null
         && request.auth.uid == userId
@@ -2039,7 +2197,16 @@ service cloud.firestore {
         ])
         && validUserPhoneCreate(request.resource.data);
 
-      allow update: if signedIn()
+      allow update: if (
+        isRider()
+        && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["isAvailable", "updatedAt"])
+        && request.resource.data.isAvailable is bool
+        && request.resource.data.updatedAt == request.time
+      ) || (
+        signedIn()
+        && !isRider()
         && (request.auth.uid == userId || isAdmin())
         && request.resource.data.role == resource.data.role
         && !request.resource.data.diff(resource.data).affectedKeys()
@@ -2050,7 +2217,8 @@ service cloud.firestore {
           ])
         && validOptionalUserPhone(request.resource.data, userId)
         && validUserPhoneUpdate()
-        && validChangedDeliveryLocation();
+        && validChangedDeliveryLocation()
+      );
 
       allow delete: if false;
     }
@@ -2245,25 +2413,36 @@ service cloud.firestore {
       allow create: if validOrderCreation(orderId, request.resource.data);
 
       allow read: if request.auth != null
-        && (resource.data.customerId == request.auth.uid
+        && ((resource.data.customerId == request.auth.uid && !isRider())
+          || (
+            resource.data.assignedRiderId == request.auth.uid
+            && isRider()
+          )
           || isAdminOrStaff());
 
       allow update: if isAdminOrStaff()
         && (
           validQrPaymentStatusUpdate()
           || validOperationalOrderStatusUpdate(orderId)
+          || validRiderAssignmentUpdate()
           || validCashPaymentUpdate()
           || validDeliveryArrivalUpdate()
           || validWaitingFeeUpdate()
           || validUnreachableOrderUpdate()
           || validDeliveryProofUpdate()
+        )
+        || validRiderDeliveryOrderChange(
+          resource.data,
+          request.resource.data
         );
       allow delete: if isAdmin();
     }
 
     match /notifications/{notificationId} {
-      allow create: if isAdminOrStaff()
-        && validNotification(request.resource.data);
+      allow create: if (
+        isAdminOrStaff()
+        && validNotification(request.resource.data)
+      ) || validRiderDeliveryNotification(request.resource.data);
 
       allow get, list: if signedIn()
         && resource.data.userId == request.auth.uid;
@@ -2383,7 +2562,7 @@ service cloud.firestore {
         && (resource.data.customerId == request.auth.uid
           || isAdmin());
 
-      allow update: if validAdminReviewModeration();
+      allow update: if validAdminReviewVisibilityUpdate();
       allow delete: if false;
     }
 
@@ -2411,8 +2590,7 @@ service cloud.firestore {
           ).data.comment == request.resource.data.comment
         );
 
-      allow update: if isAdmin()
-        && validPublicReview(request.resource.data);
+      allow update: if validAdminReviewVisibilityUpdate();
       allow delete: if false;
     }
 

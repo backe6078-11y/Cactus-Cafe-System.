@@ -278,6 +278,7 @@ function AdminPayments() {
   const [activeSection, setActiveSection] = useState("qr-records");
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   const [qrQueue, setQrQueue] = useState([]);
   const [qrQueueLoading, setQrQueueLoading] = useState(true);
   const [qrQueueError, setQrQueueError] = useState("");
@@ -778,6 +779,7 @@ function AdminPayments() {
 
   const handleLogout = async () => {
     if (loggingOut) return;
+    setLogoutError("");
     setLoggingOut(true);
 
     try {
@@ -785,6 +787,7 @@ function AdminPayments() {
       navigate("/login", { replace: true });
     } catch (error) {
       console.error("Logout error:", error);
+      setLogoutError("Unable to log out. Please try again.");
       setLoggingOut(false);
     }
   };
@@ -960,10 +963,16 @@ function AdminPayments() {
             className="payments-logout"
             onClick={handleLogout}
             disabled={loggingOut}
+            aria-busy={loggingOut}
           >
             <span className="payments-nav-icon" aria-hidden="true">↪</span>
             <span>{loggingOut ? "Signing out..." : "Log out"}</span>
           </button>
+          {logoutError && (
+            <p className="payments-logout-error" role="alert">
+              {logoutError}
+            </p>
+          )}
         </div>
       </aside>
 

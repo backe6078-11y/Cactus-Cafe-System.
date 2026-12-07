@@ -13,7 +13,7 @@ import {
 } from "../constants/isabelaAddress";
 import IsabelaDeliveryMap from "../components/IsabelaDeliveryMap";
 import { useAuth } from "../context/Authcontext";
-import { addEmailPasswordLogin } from "../services/authService";
+import { addEmailPasswordLogin, logout } from "../services/authService";
 import EmailOtpVerification from "../components/EmailOtpVerification";
 import { saveCustomerProfileWithPhone } from "../services/phoneRegistryService.js";
 import { auth, db } from "../services/firebase";
@@ -284,6 +284,8 @@ function MyAccount() {
   const [credentialMessage, setCredentialMessage] = useState("");
   const [credentialMessageType, setCredentialMessageType] = useState("");
   const [passwordLoginLinked, setPasswordLoginLinked] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   const [cooldownNow, setCooldownNow] = useState(() => Date.now());
   const authenticatedUser = auth.currentUser;
   const savedProfilePhone = getSavedProfilePhone(profileDocument);
@@ -599,6 +601,23 @@ function MyAccount() {
       setCredentialMessageType("error");
     } finally {
       setLinkingLogin(false);
+    }
+  };
+
+  const handleAccountLogout = async () => {
+    if (isLoggingOut) return;
+
+    setLogoutError("");
+    setIsLoggingOut(true);
+
+    try {
+      await logout();
+      navigate("/", { replace: true });
+    } catch (error) {
+      console.error("Logout error:", error);
+      setLogoutError("Unable to log out. Please try again.");
+    } finally {
+      setIsLoggingOut(false);
     }
   };
 
@@ -1035,6 +1054,22 @@ function MyAccount() {
           )}
           </>
         )}
+
+        <div className="account-mobile-actions">
+          {logoutError && (
+            <p className="account-message account-error" role="alert">
+              {logoutError}
+            </p>
+          )}
+          <button
+            type="button"
+            className="account-mobile-logout"
+            disabled={isLoggingOut}
+            onClick={handleAccountLogout}
+          >
+            {isLoggingOut ? "Logging out..." : "Log Out"}
+          </button>
+        </div>
       </section>
     </main>
   );

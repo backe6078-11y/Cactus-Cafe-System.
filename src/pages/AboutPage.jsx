@@ -1,5 +1,4 @@
 import { useState } from "react";
-import SiteFooter from "../components/SiteFooter";
 import {
   CAFE_CONTACT_PHONE,
   CAFE_CONTACT_PHONE_TEL,
@@ -295,7 +294,6 @@ function AboutPage() {
           </div>
         </section>
       </main>
-      <SiteFooter />
     </>
   );
 }

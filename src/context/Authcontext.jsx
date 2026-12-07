@@ -80,6 +80,7 @@ export function AuthProvider({ children }) {
           typeof currentUser.displayName === "string"
             ? currentUser.displayName
             : "",
+        name: "",
         photoURL:
           typeof currentUser.photoURL === "string"
             ? currentUser.photoURL
@@ -104,7 +105,9 @@ export function AuthProvider({ children }) {
 
           const profile = userSnapshot.data();
           const profileName =
-            typeof profile.fullName === "string" && profile.fullName.trim()
+            typeof profile.Name === "string" && profile.Name.trim()
+              ? profile.Name.trim()
+              : typeof profile.fullName === "string" && profile.fullName.trim()
               ? profile.fullName.trim()
               : typeof profile.name === "string"
                 ? profile.name.trim()
@@ -137,6 +140,7 @@ export function AuthProvider({ children }) {
                 ? previousUser.emailVerificationReturnTo
                 : verificationReturnTo
               : "",
+            name: profileName,
             displayName:
               typeof currentUser.displayName === "string"
                 && currentUser.displayName.trim()

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { signOut } from "firebase/auth";
 import {
   doc,
   onSnapshot,
@@ -10,7 +9,8 @@ import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import { useAuth } from "../context/Authcontext";
-import { auth, db } from "../services/firebase";
+import { logout } from "../services/authService";
+import { db } from "../services/firebase";
 import {
   DEFAULT_ORDERING_STATUS,
   normalizeOrderingStatus,
@@ -68,7 +68,7 @@ const getNoticeSelection = (message) => {
 };
 
 function AdminOrderingStatus() {
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const navigate = useNavigate();
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [status, setStatus] = useState(DEFAULT_ORDERING_STATUS);
@@ -79,6 +79,7 @@ function AdminOrderingStatus() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [logoutError, setLogoutError] = useState("");
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [pulsingToggleKey, setPulsingToggleKey] = useState("");
   const togglePulseTimeoutRef = useRef(null);
   const togglePulseFrameRef = useRef(null);
@@ -204,21 +205,35 @@ function AdminOrderingStatus() {
   };
 
   const handleLogout = async () => {
+    if (isLoggingOut) return;
+
+    setLogoutError("");
+    setIsLoggingOut(true);
     try {
-      await signOut(auth);
+      await logout();
       navigate("/login");
     } catch (error) {
       console.error("Unable to sign out:", error);
       setLogoutError("Could not sign out. Please try again.");
+      setIsLoggingOut(false);
     }
   };
 
   const profileName = user?.displayName || user?.email || "Cafe Admin";
+  const roleLabel = role === "admin"
+    ? "Admin"
+    : role === "staff"
+      ? "Staff"
+      : null;
   const handleAvailabilityChange = (key, enabled) => {
-    setStatus((current) => ({
-      ...current,
-      [key]: enabled,
-    }));
+    if (key === "disableSundayDelivery") {
+      setDisableSundayDelivery(enabled);
+    } else {
+      setStatus((current) => ({
+        ...current,
+        [key]: enabled,
+      }));
+    }
     window.clearTimeout(togglePulseTimeoutRef.current);
     window.cancelAnimationFrame(togglePulseFrameRef.current);
     setPulsingToggleKey("");
@@ -241,6 +256,16 @@ function AdminOrderingStatus() {
       label: "Reservations",
       copy: "When off, only same-day / current reservations are paused. Future dates stay available.",
     },
+  ];
+  const availabilityControlOptions = [
+    ...availabilityOptions.slice(0, 2),
+    {
+      key: "disableSundayDelivery",
+      label: "Disable Sunday delivery",
+      copy: "This schedule follows Asia/Manila time. When enabled, customers cannot submit Delivery orders on Sundays.",
+      isSundaySchedule: true,
+    },
+    ...availabilityOptions.slice(2),
   ];
   const isServiceOpen = availabilityOptions.some(({ key }) => status[key]);
 
@@ -290,9 +315,11 @@ function AdminOrderingStatus() {
             type="button"
             className="admin-reviews-logout"
             onClick={handleLogout}
+            disabled={isLoggingOut}
+            aria-busy={isLoggingOut}
           >
             <span className="admin-reviews-nav-icon" aria-hidden="true">↪</span>
-            <span>Log out</span>
+            <span>{isLoggingOut ? "Signing out..." : "Log out"}</span>
           </button>
         </div>
       </aside>
@@ -313,7 +340,7 @@ function AdminOrderingStatus() {
             </button>
             <div className="admin-reviews-heading">
               <p className="admin-reviews-eyebrow">CAFE AVAILABILITY</p>
-              <h1>Ordering &amp; Reservations Status</h1>
+              <h1>Ordering &amp; Reservation Settings</h1>
               <p>Control which services customers can use right now.</p>
             </div>
             <div className="admin-reviews-profile">
@@ -322,7 +349,7 @@ function AdminOrderingStatus() {
               </span>
               <span className="admin-reviews-profile-copy">
                 <strong>{profileName}</strong>
-                <small>Staff</small>
+                {roleLabel && <small>{roleLabel}</small>}
               </span>
             </div>
           </header>
@@ -425,39 +452,54 @@ function AdminOrderingStatus() {
             </div>
 
             <div className="ordering-status-options" role="group" aria-label="Service availability">
-              {availabilityOptions.map(({ key, label, copy }) => (
-                <label
-                  className={`delivery-settings-toggle ordering-status-toggle ${
-                    status[key] ? "is-enabled" : "is-paused"
-                  }${pulsingToggleKey === key ? " is-pulsing" : ""}`}
-                  key={key}
-                >
-                  <input
-                    type="checkbox"
-                    checked={status[key]}
-                    disabled={settingsLoading || saving}
-                    onChange={(event) =>
-                      handleAvailabilityChange(key, event.target.checked)
-                    }
-                  />
-                  <span className="ordering-status-switch" aria-hidden="true">
-                    <span />
-                  </span>
-                  <span className="ordering-status-toggle-copy">
-                    <span className="ordering-status-toggle-heading">
-                      <strong>{label}</strong>
-                      <span
-                        className={`ordering-status-badge ${
-                          status[key] ? "is-active" : "is-paused"
-                        }${pulsingToggleKey === key ? " is-pulsing" : ""}`}
-                      >
-                        {status[key] ? "Active" : "Paused"}
-                      </span>
+              {availabilityControlOptions.map(({
+                key,
+                label,
+                copy,
+                isSundaySchedule = false,
+              }) => {
+                const enabled = isSundaySchedule
+                  ? disableSundayDelivery
+                  : status[key];
+                const available = isSundaySchedule ? !enabled : enabled;
+                const stateLabel = isSundaySchedule
+                  ? enabled ? "Blocked" : "Active"
+                  : enabled ? "Active" : "Paused";
+
+                return (
+                  <label
+                    className={`delivery-settings-toggle ordering-status-toggle ${
+                      available ? "is-enabled" : "is-paused"
+                    }${pulsingToggleKey === key ? " is-pulsing" : ""}`}
+                    key={key}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      disabled={settingsLoading || saving}
+                      onChange={(event) =>
+                        handleAvailabilityChange(key, event.target.checked)
+                      }
+                    />
+                    <span className="ordering-status-switch" aria-hidden="true">
+                      <span />
                     </span>
-                    <small>{copy}</small>
-                  </span>
-                </label>
-              ))}
+                    <span className="ordering-status-toggle-copy">
+                      <span className="ordering-status-toggle-heading">
+                        <strong>{label}</strong>
+                        <span
+                          className={`ordering-status-badge ${
+                            available ? "is-active" : "is-paused"
+                          }${pulsingToggleKey === key ? " is-pulsing" : ""}`}
+                        >
+                          {stateLabel}
+                        </span>
+                      </span>
+                      <small>{copy}</small>
+                    </span>
+                  </label>
+                );
+              })}
             </div>
 
             <footer className="ordering-status-footer">

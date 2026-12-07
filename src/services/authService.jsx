@@ -247,5 +247,21 @@ export const retryCustomerProfile = async (name, consent, nameFields) => {
 };
 
 export const logout = async () => {
-  return await signOut(auth);
+  const appRoot =
+    typeof document === "undefined" ? null : document.getElementById("App");
+  appRoot?.classList.add("is-logging-out");
+
+  try {
+    const prefersReducedMotion =
+      typeof window !== "undefined"
+      && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (appRoot && !prefersReducedMotion) {
+      await new Promise((resolve) => window.setTimeout(resolve, 240));
+    }
+
+    return await signOut(auth);
+  } catch (error) {
+    appRoot?.classList.remove("is-logging-out");
+    throw error;
+  }
 };

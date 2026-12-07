@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { onAuthStateChanged, signOut } from "firebase/auth";
+import { onAuthStateChanged } from "firebase/auth";
 import {
   collection,
   getDocs,
@@ -18,6 +18,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
+import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
 import {
@@ -828,7 +829,7 @@ function AdminUsers() {
   const handleLogout = async () => {
     try {
       setLoggingOut(true);
-      await signOut(auth);
+      await logout();
       navigate("/login");
     } catch (logoutError) {
       console.error("Error signing out administrator:", logoutError);

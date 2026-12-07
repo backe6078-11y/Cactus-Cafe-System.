@@ -1,4 +1,4 @@
-const supportedRoles = new Set(["admin", "staff", "customer"]);
+const supportedRoles = new Set(["admin", "staff", "customer", "rider"]);
 
 export function getEffectiveRole(profile) {
   const rawRole = profile?.role;

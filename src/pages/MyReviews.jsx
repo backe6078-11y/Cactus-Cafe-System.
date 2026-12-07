@@ -35,12 +35,6 @@ const formatDate = (timestamp) => {
   });
 };
 
-const getStatusClass = (status) =>
-  String(status || "Pending")
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, "-");
-
 const isCompletedOrder = (status) => {
   const normalizedStatus = String(status || "").trim().toLowerCase();
   return normalizedStatus === "completed" || normalizedStatus === "delivered";
@@ -145,18 +139,23 @@ function MyReviews() {
     return () => unsubscribe();
   }, [loadReviewData, navigate]);
 
+  const customerVisibleReviews = useMemo(
+    () => reviews.filter((review) => review.isHidden !== true),
+    [reviews],
+  );
+
   const averageRating = useMemo(() => {
-    if (reviews.length === 0) {
+    if (customerVisibleReviews.length === 0) {
       return "0.0";
     }
 
-    const total = reviews.reduce(
+    const total = customerVisibleReviews.reduce(
       (sum, review) => sum + Number(review.rating || 0),
       0
     );
 
-    return (total / reviews.length).toFixed(1);
-  }, [reviews]);
+    return (total / customerVisibleReviews.length).toFixed(1);
+  }, [customerVisibleReviews]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -213,7 +212,6 @@ function MyReviews() {
         photoURL,
         rating: Number(rating),
         comment: trimmedComment,
-        status: "Approved",
         createdAt: serverTimestamp(),
       });
       batch.set(publicReviewRef, {
@@ -485,8 +483,8 @@ function MyReviews() {
               </div>
 
               <span className="review-count">
-                {reviews.length}{" "}
-                {reviews.length === 1 ? "review" : "reviews"}
+                {customerVisibleReviews.length}{" "}
+                {customerVisibleReviews.length === 1 ? "review" : "reviews"}
               </span>
             </div>
 
@@ -502,7 +500,7 @@ function MyReviews() {
                   Try again
                 </button>
               </div>
-            ) : reviews.length === 0 ? (
+            ) : customerVisibleReviews.length === 0 ? (
               <div className="no-reviews">
                 <div className="empty-review-icon">★</div>
 
@@ -515,8 +513,7 @@ function MyReviews() {
               </div>
             ) : (
               <div className="reviews-list">
-                {reviews.map((review) => {
-                  const status = review.status || "Pending";
+                {customerVisibleReviews.map((review) => {
                   const reviewRating = Math.min(
                     5,
                     Math.max(0, Number(review.rating) || 0)
@@ -545,25 +542,12 @@ function MyReviews() {
                           </p>
                         </div>
 
-                        <span
-                          className={`review-status status-${getStatusClass(
-                            status
-                          )}`}
-                        >
-                          {status}
-                        </span>
                       </div>
 
                       <p className="review-comment">“{review.comment}”</p>
 
                       <div className="review-card-footer">
-                        <span>
-                          {status === "Approved"
-                            ? "Published review"
-                            : status === "Rejected"
-                              ? "Not approved for publication"
-                              : "Awaiting café review"}
-                        </span>
+                        <span>Published automatically</span>
                       </div>
                     </article>
                   );

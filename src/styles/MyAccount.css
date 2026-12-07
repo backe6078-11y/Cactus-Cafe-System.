@@ -831,6 +831,7 @@
   .account-back-button,
   .account-retry-button,
   .account-save-button,
+  .account-mobile-logout,
   .account-field input,
   .account-field textarea,
   .account-field select {
@@ -843,5 +844,50 @@
   .account-loading-field,
   .account-loading-action {
     animation: none;
+  }
+}
+
+.account-mobile-actions {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .account-mobile-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 24px;
+    padding-top: 18px;
+    border-top: 1px solid var(--acct-border);
+  }
+
+  .account-mobile-logout {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 16px;
+    border: 1px solid var(--acct-coral-border);
+    border-radius: 12px;
+    background: var(--acct-coral-soft);
+    color: var(--acct-coral-ink);
+    font: inherit;
+    font-weight: 750;
+    cursor: pointer;
+    transition: background-color 160ms ease, transform 120ms ease-out;
+  }
+
+  .account-mobile-logout:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .account-mobile-logout:disabled {
+    cursor: wait;
+    opacity: 0.7;
+  }
+
+  .account-mobile-logout:focus-visible {
+    outline: 3px solid var(--acct-coral);
+    outline-offset: 3px;
   }
 }

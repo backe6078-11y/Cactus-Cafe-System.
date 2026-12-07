@@ -12,16 +12,20 @@ import {
   doc,
   getDoc,
   onSnapshot,
+  query,
   serverTimestamp,
   updateDoc,
+  where,
   writeBatch,
 } from "firebase/firestore";
-import { onAuthStateChanged, signOut } from "firebase/auth";
-import { NavLink, useNavigate } from "react-router-dom";
+import { onAuthStateChanged } from "firebase/auth";
+import { NavLink, useNavigate, useSearchParams } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
+import OrderQrScannerModal from "../components/OrderQrScannerModal";
 import { useAuth } from "../context/Authcontext";
+import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
 import { listBlockedPhones } from "../services/blockedPhoneService";
@@ -47,6 +51,7 @@ import {
   hasDeliveryWaitingFee,
 } from "../utils/orderStatus.js";
 import { normalizePHPhone } from "../utils/phoneUtils.js";
+import { parseOrderQrValue } from "../utils/orderQr";
 import "../styles/AdminOrders.css";
 import "../styles/AdminSidebar.css";
 
@@ -156,6 +161,21 @@ const normalizeOrderType = (orderType) => {
   return "";
 };
 
+const isDeliveryOrder = (order) =>
+  normalizeOrderType(order?.orderType) === "delivery"
+  || normalizeOrderType(order?.fulfillmentType) === "delivery";
+
+const hasDeliveryPickupStarted = (order) =>
+  Boolean(order?.pickedUpAt)
+  || ["Out for Delivery", "Delivered", "Completed", "Unreachable"].includes(
+    order?.status,
+  );
+
+const getRiderName = (rider) =>
+  typeof rider?.Name === "string" && rider.Name.trim()
+    ? rider.Name.trim()
+    : "Name unavailable";
+
 const OverviewStatIcon = ({ name }) => {
   const icons = {
     orders: (
@@ -249,7 +269,9 @@ const getStatusClass = (status) =>
     .replace(/\s+/g, "-");
 
 const getStatusOptions = (order) => {
-  const orderType = normalizeOrderType(order.orderType);
+  const orderType =
+    normalizeOrderType(order.orderType)
+    || normalizeOrderType(order.fulfillmentType);
 
   let options = BASE_STATUS_OPTIONS;
 
@@ -304,11 +326,13 @@ const getStatusOptions = (order) => {
 };
 
 const getStatusFlowDescription = (order) => {
-  const orderType = normalizeOrderType(order.orderType);
+  const orderType =
+    normalizeOrderType(order.orderType)
+    || normalizeOrderType(order.fulfillmentType);
   const steps = ["Pending", "Confirmed", "Preparing"];
 
   if (orderType === "delivery") {
-    steps.push("Ready", "Out for Delivery");
+    steps.push("Ready", "Ready for Delivery", "Out for Delivery");
   } else if (orderType === "takeout") {
     steps.push("Ready for Pickup");
   } else {
@@ -500,9 +524,19 @@ function RequestQrPaymentDetails({
 
 function AdminOrders() {
   const navigate = useNavigate();
-  const { role } = useAuth();
+  const [searchParams] = useSearchParams();
+  const { role, user } = useAuth();
+  const roleLabel = role === "admin" ? "Admin" : "Staff";
+  const profileName =
+    user?.displayName ||
+    auth.currentUser?.displayName ||
+    (role === "admin" ? "Cafe Admin" : "Cafe Staff");
 
   const [orders, setOrders] = useState([]);
+  const [riders, setRiders] = useState([]);
+  const [ridersLoading, setRidersLoading] = useState(true);
+  const [ridersError, setRidersError] = useState("");
+  const [riderSelectionsByOrderId, setRiderSelectionsByOrderId] = useState({});
   const [orderRequests, setOrderRequests] = useState([]);
   const [paymentSelectionsByRequestId, setPaymentSelectionsByRequestId] =
     useState(() => new Map());
@@ -539,6 +573,8 @@ function AdminOrders() {
   const [updatingId, setUpdatingId] = useState(null);
   const [notice, setNotice] = useState("");
   const [noticeIsError, setNoticeIsError] = useState(false);
+  const [orderQrScannerOpen, setOrderQrScannerOpen] = useState(false);
+  const [highlightedOrderId, setHighlightedOrderId] = useState("");
   const [copiedOrderId, setCopiedOrderId] = useState("");
   const [copiedPaymentReference, setCopiedPaymentReference] = useState("");
   const [receiptPreview, setReceiptPreview] = useState(null);
@@ -574,10 +610,43 @@ function AdminOrders() {
   const orderRequestsSnapshotInitializedRef = useRef(false);
   const knownOrderRequestIdsRef = useRef(new Set());
   const soundEnabledRef = useRef(soundEnabled);
+  const handledOrderQrQueryRef = useRef("");
   const audioContextRef = useRef(null);
   const paymentSelectionsByRequestIdRef = useRef(new Map());
   const paymentSelectionLoadsRef = useRef(new Set());
   const paymentSelectionsLoadedRef = useRef(false);
+
+  useEffect(() => {
+    const ridersQuery = query(
+      collection(db, "users"),
+      where("role", "==", "rider"),
+    );
+
+    return onSnapshot(
+      ridersQuery,
+      (snapshot) => {
+        const ridersList = snapshot.docs
+          .map((riderDoc) => ({
+            id: riderDoc.id,
+            ...riderDoc.data(),
+          }))
+          .sort((firstRider, secondRider) =>
+            getRiderName(firstRider).localeCompare(getRiderName(secondRider)),
+          );
+        setRiders(ridersList);
+        setRidersError("");
+        setRidersLoading(false);
+      },
+      (ridersLoadError) => {
+        console.error("Unable to load delivery riders:", ridersLoadError);
+        setRiders([]);
+        setRidersError(
+          "Unable to load rider availability. Refresh and try again.",
+        );
+        setRidersLoading(false);
+      },
+    );
+  }, []);
 
   const getNotificationAudioContext = useCallback(() => {
     const AudioContextConstructor =
@@ -1051,9 +1120,17 @@ function AdminOrders() {
 
           const userRole = getEffectiveRole(userData);
 
-          if (userRole !== "admin" && userRole !== "staff") {
-            alert("Access denied. Admin account required.");
-            navigate(userRole === "customer" ? "/menu" : "/login");
+          if (userRole !== "staff") {
+            alert("Access denied. Staff account required.");
+            navigate(
+              userRole === "admin"
+                ? "/admin/ordering-status"
+                : userRole === "rider"
+                  ? "/rider"
+                  : userRole === "customer"
+                    ? "/menu"
+                    : "/login",
+            );
             return;
           }
 
@@ -1061,12 +1138,12 @@ function AdminOrders() {
           await Promise.all([loadOrders(), loadBlockedPhones()]);
         } catch (accessError) {
           console.error(
-            "Error checking admin access:",
+            "Error checking staff access:",
             accessError
           );
 
           setError(
-            "Unable to verify administrator access."
+            "Unable to verify staff access."
           );
         } finally {
           setLoading(false);
@@ -1101,10 +1178,12 @@ function AdminOrders() {
 
       const matchesStatus =
         statusFilter === "All" || status === statusFilter;
+      const orderFulfillment =
+        normalizeOrderType(order.orderType)
+        || normalizeOrderType(order.fulfillmentType);
       const matchesFulfillment =
         fulfillmentFilter === "all"
-        || normalizeOrderType(order.orderType) === fulfillmentFilter;
-
+        || orderFulfillment === fulfillmentFilter;
       const normalizedStatus = String(status || "Pending").toLowerCase().trim();
       const matchesSummary =
         summaryFilter === "all" ||
@@ -1135,7 +1214,209 @@ function AdminOrders() {
         && matchesSearch
       );
     });
-  }, [orders, searchTerm, statusFilter, fulfillmentFilter, summaryFilter]);
+  }, [
+    orders,
+    searchTerm,
+    statusFilter,
+    fulfillmentFilter,
+    summaryFilter,
+  ]);
+
+  const handleOrderQrLookup = useCallback(async (rawValue) => {
+    const orderId = parseOrderQrValue(rawValue);
+    setOrderQrScannerOpen(false);
+    setActiveView("official");
+    setNotice("");
+    setNoticeIsError(false);
+    setHighlightedOrderId("");
+
+    if (!orderId) {
+      setNotice("That QR code or Order ID could not be read.");
+      setNoticeIsError(true);
+      return;
+    }
+
+    let matchingOrder = orders.find((order) => order.id === orderId);
+    if (!matchingOrder) {
+      try {
+        const orderSnapshot = await getDoc(doc(db, "orders", orderId));
+        if (!orderSnapshot.exists()) {
+          setNotice(`Order ${orderId} was not found.`);
+          setNoticeIsError(true);
+          return;
+        }
+
+        matchingOrder = {
+          id: orderSnapshot.id,
+          ...orderSnapshot.data(),
+        };
+        setOrders((currentOrders) => (
+          currentOrders.some((order) => order.id === orderId)
+            ? currentOrders
+            : [matchingOrder, ...currentOrders]
+        ));
+      } catch (lookupError) {
+        console.error("Unable to look up scanned order:", lookupError);
+        setNotice("Unable to look up that order. Check your connection and try again.");
+        setNoticeIsError(true);
+        return;
+      }
+    }
+
+    setActiveView("official");
+    setSearchTerm(matchingOrder.id);
+    setStatusFilter("All");
+    setFulfillmentFilter("all");
+    setSummaryFilter("all");
+    setHighlightedOrderId(matchingOrder.id);
+    setNotice(`Order ${matchingOrder.id} found. Its details are highlighted below.`);
+    setNoticeIsError(false);
+  }, [orders]);
+
+  const orderQrQueryId = searchParams.get("orderId");
+  useEffect(() => {
+    if (!orderQrQueryId) {
+      handledOrderQrQueryRef.current = "";
+      return;
+    }
+    if (loading || handledOrderQrQueryRef.current === orderQrQueryId) return;
+
+    handledOrderQrQueryRef.current = orderQrQueryId;
+    void handleOrderQrLookup(orderQrQueryId);
+  }, [handleOrderQrLookup, loading, orderQrQueryId]);
+
+  useEffect(() => {
+    if (!highlightedOrderId || activeView !== "official") return undefined;
+
+    const frameId = window.requestAnimationFrame(() => {
+      const card = document.getElementById(
+        `admin-order-card-${highlightedOrderId}`,
+      );
+      if (!card) return;
+
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      const details = card.querySelector("details.order-details");
+      if (details) details.open = true;
+    });
+    const timeoutId = window.setTimeout(() => {
+      setHighlightedOrderId((currentId) => (
+        currentId === highlightedOrderId ? "" : currentId
+      ));
+    }, 5000);
+
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      window.clearTimeout(timeoutId);
+    };
+  }, [activeView, highlightedOrderId]);
+
+  const handleAssignRider = async (order) => {
+    const selectedRiderId = riderSelectionsByOrderId[order.id];
+    const selectedRider = riders.find(
+      (rider) => rider.id === selectedRiderId,
+    );
+    const selectedRiderName = getRiderName(selectedRider);
+    const currentStatus = order.status || "Pending";
+    const customerId = order.userId || order.customerId;
+    const assignedRiderName = selectedRider?.Name;
+
+    if (!isDeliveryOrder(order)) {
+      setNotice("Riders can only be assigned to delivery orders.");
+      setNoticeIsError(true);
+      return;
+    }
+    if (
+      hasDeliveryPickupStarted(order)
+      || ["Cancelled", "Rejected"].includes(currentStatus)
+    ) {
+      setNotice("This order can no longer be assigned or reassigned.");
+      setNoticeIsError(true);
+      return;
+    }
+    if (!selectedRider || selectedRider.isAvailable !== true) {
+      setNotice("Select an On-Duty rider before assigning this order.");
+      setNoticeIsError(true);
+      return;
+    }
+    if (selectedRiderName === "Name unavailable") {
+      setNotice("The selected rider profile is missing a name.");
+      setNoticeIsError(true);
+      return;
+    }
+    if (selectedRider.id === order.assignedRiderId) {
+      setNotice("Choose a different On-Duty rider to reassign this order.");
+      setNoticeIsError(true);
+      return;
+    }
+    if (typeof customerId !== "string" || !customerId.trim()) {
+      setNotice("The customer account could not be verified for notifications.");
+      setNoticeIsError(true);
+      return;
+    }
+
+    try {
+      setUpdatingId(order.id);
+      setNotice("");
+      const batch = writeBatch(db);
+      const orderUpdate = {
+        assignedRiderId: selectedRider.id,
+        assignedRiderName,
+        assignedAt: serverTimestamp(),
+      };
+
+      if (["Pending", "Preparing"].includes(currentStatus)) {
+        orderUpdate.status = "Ready for Delivery";
+      }
+
+      batch.update(doc(db, "orders", order.id), orderUpdate);
+      batch.set(doc(collection(db, "notifications")), {
+        userId: selectedRider.id,
+        type: "order",
+        itemId: order.id,
+        title: "New delivery assigned",
+        message: `Order ${order.id} has been assigned to you.`,
+        isRead: false,
+        createdAt: serverTimestamp(),
+      });
+      batch.set(doc(collection(db, "notifications")), {
+        userId: customerId,
+        type: "order",
+        itemId: order.id,
+        title: "Delivery rider assigned",
+        message: `${selectedRiderName} has been assigned to deliver your order.`,
+        isRead: false,
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      setOrders((currentOrders) =>
+        currentOrders.map((currentOrder) =>
+          currentOrder.id === order.id
+            ? {
+                ...currentOrder,
+                assignedRiderId: selectedRider.id,
+                assignedRiderName,
+                status: orderUpdate.status || currentOrder.status,
+              }
+            : currentOrder
+        )
+      );
+      setRiderSelectionsByOrderId((currentSelections) => ({
+        ...currentSelections,
+        [order.id]: "",
+      }));
+      setNotice(`Order assigned to ${selectedRiderName}.`);
+      setNoticeIsError(false);
+    } catch (assignmentError) {
+      console.error("Unable to assign delivery rider:", assignmentError);
+      setNotice(
+        "Unable to assign the rider. Confirm the rider is still On Duty and the order has not been picked up.",
+      );
+      setNoticeIsError(true);
+    } finally {
+      setUpdatingId(null);
+    }
+  };
 
   const handleCopyOrderId = async (orderId) => {
     try {
@@ -1901,7 +2182,7 @@ function AdminOrders() {
 
     try {
       setLoggingOut(true);
-      await signOut(auth);
+      await logout();
       navigate("/login");
     } catch (logoutError) {
       console.error("Logout error:", logoutError);
@@ -1926,7 +2207,7 @@ function AdminOrders() {
         className={`admin-orders-sidebar ${
           mobileNavigationOpen ? "is-open" : ""
         }`}
-        aria-label="Admin navigation"
+        aria-label={`${roleLabel} navigation`}
       >
         <NavLink
           to="/admin/menu"
@@ -1982,7 +2263,9 @@ function AdminOrders() {
             <span />
           </button>
           <div className="admin-orders-heading">
-            <p className="admin-orders-eyebrow">OPERATIONS</p>
+            <p className="admin-orders-eyebrow">
+              {role === "admin" ? "ADMIN OPERATIONS" : "STAFF OPERATIONS"}
+            </p>
             <h1>Order Management</h1>
             <p>Review requests, track fulfillment, and keep customers informed.</p>
           </div>
@@ -2017,13 +2300,21 @@ function AdminOrders() {
               </svg>
               <span>{soundEnabled ? "Sound On" : "Muted"}</span>
             </button>
-            <div className="admin-orders-profile">
+            <div
+              className="admin-orders-profile"
+              role="group"
+              aria-label={`${roleLabel} account: ${profileName}`}
+            >
               <span className="admin-orders-profile-avatar" aria-hidden="true">
-                {(auth.currentUser?.displayName || "A").slice(0, 1).toUpperCase()}
+                {profileName.slice(0, 1).toUpperCase()}
               </span>
               <span className="admin-orders-profile-copy">
-                <strong>{auth.currentUser?.displayName || "Cafe Admin"}</strong>
-                <small>Staff</small>
+                <strong>{profileName}</strong>
+                <small
+                  className={`admin-orders-profile-role is-${roleLabel.toLowerCase()}`}
+                >
+                  {roleLabel}
+                </small>
               </span>
             </div>
           </div>
@@ -2069,51 +2360,72 @@ function AdminOrders() {
           <AdminLoadingSkeleton label="Loading orders" stats={4} rows={5} />
         ) : (
           <>
-        <div
-          className={`admin-orders-view-switcher${activeView === "requests" ? " is-requests-active" : ""}`}
-          role="tablist"
-          aria-label="Order management views"
-        >
-          <span className="admin-orders-view-slider" aria-hidden="true" />
+        <div className="admin-orders-view-toolbar">
+          <div
+            className={`admin-orders-view-switcher${activeView === "requests" ? " is-requests-active" : ""}`}
+            role="tablist"
+            aria-label="Order management views"
+          >
+            <span className="admin-orders-view-slider" aria-hidden="true" />
+            <button
+              type="button"
+              className="admin-orders-view-tab"
+              id="official-orders-tab"
+              role="tab"
+              aria-selected={activeView === "official"}
+              aria-controls="official-orders-panel"
+              onClick={() => setActiveView("official")}
+            >
+              <OrderViewIcon name="official" />
+              <span className="admin-orders-view-tab-label">Official Orders</span>
+              <span
+                className={`admin-orders-tab-count${activeOrdersCount > 0 ? " has-active-orders" : " is-neutral"}`}
+              >
+                {activeOrdersCount > 0 && (
+                  <span className="admin-orders-tab-dot is-green" aria-hidden="true" />
+                )}
+                <span>{activeOrdersCount}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="admin-orders-view-tab"
+              id="customer-requests-tab"
+              role="tab"
+              aria-selected={activeView === "requests"}
+              aria-controls="customer-requests-panel"
+              onClick={() => setActiveView("requests")}
+            >
+              <OrderViewIcon name="requests" />
+              <span className="admin-orders-view-tab-label">Customer Order Requests</span>
+              <span
+                className={`admin-orders-tab-count${pendingRequestsCount > 0 ? " has-pending-requests" : " is-neutral"}`}
+              >
+                {pendingRequestsCount > 0 && (
+                  <span className="admin-orders-tab-dot is-red" aria-hidden="true" />
+                )}
+                <span>{pendingRequestsCount}</span>
+              </span>
+            </button>
+          </div>
           <button
             type="button"
-            className="admin-orders-view-tab"
-            id="official-orders-tab"
-            role="tab"
-            aria-selected={activeView === "official"}
-            aria-controls="official-orders-panel"
-            onClick={() => setActiveView("official")}
+            className="order-qr-scan-button admin-orders-topbar-scan"
+            onClick={() => setOrderQrScannerOpen(true)}
           >
-            <OrderViewIcon name="official" />
-            <span className="admin-orders-view-tab-label">Official Orders</span>
-            <span
-              className={`admin-orders-tab-count${activeOrdersCount > 0 ? " has-active-orders" : " is-neutral"}`}
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
             >
-              {activeOrdersCount > 0 && (
-                <span className="admin-orders-tab-dot is-green" aria-hidden="true" />
-              )}
-              <span>{activeOrdersCount}</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            className="admin-orders-view-tab"
-            id="customer-requests-tab"
-            role="tab"
-            aria-selected={activeView === "requests"}
-            aria-controls="customer-requests-panel"
-            onClick={() => setActiveView("requests")}
-          >
-            <OrderViewIcon name="requests" />
-            <span className="admin-orders-view-tab-label">Customer Order Requests</span>
-            <span
-              className={`admin-orders-tab-count${pendingRequestsCount > 0 ? " has-pending-requests" : " is-neutral"}`}
-            >
-              {pendingRequestsCount > 0 && (
-                <span className="admin-orders-tab-dot is-red" aria-hidden="true" />
-              )}
-              <span>{pendingRequestsCount}</span>
-            </span>
+              <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3z" />
+              <path d="M14 14h3v3h-3zM20 14v2m-3 3h2m1 2h1m0-5v2" />
+            </svg>
+            <span>Scan Order QR</span>
           </button>
         </div>
 
@@ -2406,7 +2718,7 @@ function AdminOrders() {
                 return (
                   <article className="request-card" key={request.id}>
                     <div className="request-card-header">
-                      <div>
+                      <div className="request-card-header-main">
                         <div className="order-reference-heading">
                           <span className="order-label">REQUEST</span>
                           <span className="order-reference-pill">
@@ -2434,13 +2746,13 @@ function AdminOrders() {
                         <p className="order-date">
                           Submitted {formatDate(request.createdAt)}
                         </p>
+                        <span
+                          className={`order-status status-${getStatusClass(status)}`}
+                        >
+                          <span className="status-dot" />
+                          {status}
+                        </span>
                       </div>
-                      <span
-                        className={`order-status status-${getStatusClass(status)}`}
-                      >
-                        <span className="status-dot" />
-                        {status}
-                      </span>
                     </div>
 
                     <div className="request-info">
@@ -2798,7 +3110,7 @@ function AdminOrders() {
                           </strong>
                           <p>
                             {paymentSelectionError
-                              || "Approval is disabled until the saved payment method loads."}
+                              || "Order status updates are disabled until the saved payment method loads."}
                           </p>
                           {paymentSelectionError && (
                             <button
@@ -2817,7 +3129,7 @@ function AdminOrders() {
                     </div>
 
                     {status === "pending" && (
-                      <div className="request-pricing">
+                      <div className="request-pricing request-card-actions">
                         <button
                           type="button"
                           className="request-pricing-toggle"
@@ -2834,8 +3146,8 @@ function AdminOrders() {
                             : paymentSelectionError
                               ? "Payment details unavailable"
                               : approvingRequestId === request.id
-                                ? "Approving..."
-                                : "Approve request"}
+                                ? "Updating..."
+                                : "Update Order Status"}
                         </button>
                       </div>
                     )}
@@ -2858,8 +3170,8 @@ function AdminOrders() {
           {approvalDialogRequest && (
             <div className="request-pricing">
               <div>
-                <p className="admin-orders-eyebrow">APPROVAL REVIEW</p>
-                <h2 id="approval-dialog-title">Confirm this order</h2>
+                <p className="admin-orders-eyebrow">ORDER STATUS UPDATE</p>
+                <h2 id="approval-dialog-title">Confirm order status update</h2>
                 <p>
                   Customer:{" "}
                   <strong>
@@ -2905,7 +3217,7 @@ function AdminOrders() {
                   <p>
                     {paymentSelectionErrorsByRequestId[
                       approvalDialogRequest.id
-                    ] || "Approval is disabled until the saved payment method loads."}
+                    ] || "Order status updates are disabled until the saved payment method loads."}
                   </p>
                   {paymentSelectionErrorsByRequestId[
                     approvalDialogRequest.id
@@ -3095,8 +3407,8 @@ function AdminOrders() {
                   onClick={handleConfirmApproval}
                 >
                   {approvingRequestId
-                    ? "Approving..."
-                    : "Confirm approval"}
+                    ? "Confirming..."
+                    : "Confirm order"}
                 </button>
                 <button
                   type="button"
@@ -3170,6 +3482,13 @@ function AdminOrders() {
           )}
         </dialog>
 
+        {orderQrScannerOpen && (
+          <OrderQrScannerModal
+            onClose={() => setOrderQrScannerOpen(false)}
+            onScanOrderId={handleOrderQrLookup}
+          />
+        )}
+
         {ordersSectionTarget && createPortal(
           <>
         {notice && (
@@ -3236,6 +3555,9 @@ function AdminOrders() {
               ))}
               <option value="Out for Delivery">
                 Out for Delivery
+              </option>
+              <option value="Ready for Delivery">
+                Ready for Delivery
               </option>
               <option value="Ready for Pickup">
                 Ready for Pickup
@@ -3343,10 +3665,28 @@ function AdminOrders() {
                   "needs_review",
                   "rejected",
                 ].includes(order.paymentStatus);
+              const isDelivery = isDeliveryOrder(order);
+              const pickupStarted = hasDeliveryPickupStarted(order);
+              const selectedRiderId =
+                riderSelectionsByOrderId[order.id] || "";
+              const selectedRider = riders.find(
+                (rider) => rider.id === selectedRiderId,
+              );
+              const canAssignRider =
+                isDelivery
+                && !pickupStarted
+                && !["Cancelled", "Rejected"].includes(status);
+              const assignedRiderName = order.assignedRiderName
+                || getRiderName(
+                  riders.find(
+                    (rider) => rider.id === order.assignedRiderId,
+                  ),
+                );
 
               return (
                 <article
-                  className="admin-order-card"
+                  id={`admin-order-card-${order.id}`}
+                  className={`admin-order-card${highlightedOrderId === order.id ? " is-qr-highlighted" : ""}`}
                   key={order.id}
                 >
                   <div className="admin-order-header">
@@ -3441,7 +3781,11 @@ function AdminOrders() {
                       </span>
 
                       <strong>
-                        {formatOrderType(order.orderType)}
+                        {isDelivery
+                          ? "Delivery"
+                          : formatOrderType(
+                            order.orderType || order.fulfillmentType,
+                          )}
                       </strong>
                     </div>
 
@@ -3455,6 +3799,84 @@ function AdminOrders() {
                       </strong>
                     </div>
                   </div>
+
+                  {isDelivery && (
+                    <section
+                      className="rider-assignment-panel"
+                      aria-label="Delivery rider assignment"
+                    >
+                      <div className="rider-assignment-current">
+                        <span className="order-label">ASSIGNED RIDER</span>
+                        {order.assignedRiderId ? (
+                          <span className="rider-assignment-badge">
+                            {assignedRiderName}
+                          </span>
+                        ) : (
+                          <span className="rider-assignment-unassigned">
+                            Unassigned
+                          </span>
+                        )}
+                      </div>
+                      <div className="rider-assignment-controls">
+                        <select
+                          aria-label={`Select an On-Duty rider for order ${order.id}`}
+                          value={selectedRiderId}
+                          disabled={
+                            !canAssignRider
+                            || Boolean(updatingId)
+                            || ridersLoading
+                            || Boolean(ridersError)
+                          }
+                          onChange={(event) =>
+                            setRiderSelectionsByOrderId((currentSelections) => ({
+                              ...currentSelections,
+                              [order.id]: event.target.value,
+                            }))
+                          }
+                        >
+                          <option value="">Select a rider</option>
+                          {riders.map((rider) => (
+                            <option
+                              key={rider.id}
+                              value={rider.id}
+                              disabled={
+                                rider.isAvailable !== true
+                                || getRiderName(rider) === "Name unavailable"
+                              }
+                            >
+                              {getRiderName(rider)} —{" "}
+                              {rider.isAvailable === true
+                                ? "On Duty"
+                                : "Off Duty"}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="rider-assignment-button"
+                          disabled={
+                            !canAssignRider
+                            || Boolean(updatingId)
+                            || ridersLoading
+                            || Boolean(ridersError)
+                            || selectedRider?.isAvailable !== true
+                            || getRiderName(selectedRider) === "Name unavailable"
+                            || selectedRiderId === order.assignedRiderId
+                          }
+                          onClick={() => handleAssignRider(order)}
+                        >
+                          {updatingId === order.id
+                            ? "Assigning..."
+                            : "Assign Rider"}
+                        </button>
+                      </div>
+                      {!canAssignRider && order.assignedRiderId && (
+                        <p className="rider-assignment-lock-note">
+                          Assignment is locked after pickup or order completion.
+                        </p>
+                      )}
+                    </section>
+                  )}
 
                   <details
                     className="order-details"

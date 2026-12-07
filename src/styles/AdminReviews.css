@@ -532,6 +532,16 @@
   box-shadow: var(--review-shadow);
 }
 
+.admin-review-card.is-hidden {
+  border-color: #e2e5e2;
+  background: #fafbfa;
+  box-shadow: 0 7px 20px rgb(35 48 39 / 5%);
+}
+
+.admin-review-card.is-hidden .review-feedback {
+  background: #f5f6f5;
+}
+
 .admin-review-card-header {
   display: flex;
   align-items: flex-start;
@@ -606,8 +616,9 @@
   gap: 9px;
 }
 
-.review-status {
+.review-visibility-pill {
   display: inline-flex;
+  min-height: 30px;
   align-items: center;
   gap: 7px;
   padding: 7px 10px;
@@ -616,26 +627,26 @@
   font-weight: 850;
 }
 
-.admin-review-card .status-dot {
+.review-visibility-pill .status-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: currentColor;
 }
 
-.admin-review-card .status-pending {
-  background: #fff5e8;
-  color: #9c6525;
-}
-
-.admin-review-card .status-approved {
+.review-visibility-pill.is-visible {
   background: var(--review-green-soft);
   color: var(--review-green-dark);
 }
 
-.admin-review-card .status-rejected {
-  background: #fdf0ef;
-  color: var(--review-danger);
+.review-visibility-pill.is-hidden {
+  background: #f0f1f0;
+  color: #68716b;
+}
+
+.review-visibility-pill.is-unpublished {
+  background: #fff5e8;
+  color: #9c6525;
 }
 
 .review-rating {
@@ -705,6 +716,49 @@
   color: var(--review-muted);
   font-size: 11px;
   font-weight: 700;
+}
+
+.admin-review-moderation {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 0 27px 19px;
+}
+
+.admin-review-visibility-button {
+  min-height: 42px;
+  padding: 0 15px;
+  border: 1px solid #d5e0d7;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--review-green-dark);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.admin-review-visibility-button:hover:not(:disabled) {
+  border-color: var(--review-green);
+  background: var(--review-green-soft);
+}
+
+.admin-review-visibility-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.admin-review-update-error {
+  margin: 0;
+  color: var(--review-danger);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
 }
 
 .admin-reviews-empty {
@@ -1031,6 +1085,21 @@
     flex-direction: column;
     gap: 12px;
     padding-inline: 18px;
+  }
+
+  .admin-review-moderation {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 0 18px 18px;
+  }
+
+  .admin-review-visibility-button {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .admin-review-update-error {
+    text-align: left;
   }
 
   .admin-reviews-error {

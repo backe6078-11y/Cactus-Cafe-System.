@@ -187,6 +187,11 @@ function Login() {
       const userData = userSnapshot.data();
       const userRole = getEffectiveRole(userData);
 
+      if (userRole === "rider") {
+        navigate("/rider", { replace: true });
+        return;
+      }
+
       if (userRole === "admin") {
         navigate("/admin/monthly-records", { replace: true });
         return;
@@ -235,6 +240,11 @@ function Login() {
       const { profile } = await signInWithGoogle();
 
       const userRole = getEffectiveRole(profile);
+
+      if (userRole === "rider") {
+        navigate("/rider", { replace: true });
+        return;
+      }
 
       if (userRole === "admin") {
         navigate("/admin/monthly-records", { replace: true });

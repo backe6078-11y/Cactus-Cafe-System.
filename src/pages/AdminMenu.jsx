@@ -12,12 +12,13 @@ import {
   getDocs,
   onSnapshot,
 } from "firebase/firestore";
-import { onAuthStateChanged, signOut } from "firebase/auth";
+import { onAuthStateChanged } from "firebase/auth";
 import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
 import { useAuth } from "../context/Authcontext";
+import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
 import {
   createMenuWriteService,
@@ -41,6 +42,24 @@ const isSizeVariantCategory = (value) => (
     String(value || "").trim().toLowerCase().replace(/\s+/g, ""),
   )
 );
+
+const findInvalidFormControl = (form) =>
+  Array.from(form.elements).find((control) => {
+    if (!control.willValidate || !control.validity) return false;
+
+    const validity = control.validity;
+    return (
+      validity.valueMissing
+      || validity.typeMismatch
+      || validity.rangeUnderflow
+      || validity.rangeOverflow
+      || validity.badInput
+      || validity.patternMismatch
+      || validity.tooLong
+      || validity.tooShort
+      || validity.customError
+    );
+  });
 
 const formatPrice = (price) =>
   new Intl.NumberFormat("en-PH", {
@@ -353,6 +372,14 @@ function AdminMenu() {
     return ["All", ...uniqueCategories];
   }, [menuItems]);
 
+  const categoryOptions = useMemo(() => {
+    const options = categories.filter((itemCategory) => itemCategory !== "All");
+    if (category && !options.includes(category)) {
+      options.push(category);
+    }
+    return options;
+  }, [categories, category]);
+
   const categoryCounts = useMemo(() => {
     const counts = new Map();
     menuItems.forEach((item) => {
@@ -613,6 +640,12 @@ function AdminMenu() {
     event.preventDefault();
     if (menuWritesLocked || imageProcessing || imageError) return;
 
+    const invalidControl = findInvalidFormControl(event.currentTarget);
+    if (invalidControl) {
+      invalidControl.reportValidity();
+      return;
+    }
+
     if (
       !name.trim() ||
       !category.trim() ||
@@ -858,7 +891,7 @@ function AdminMenu() {
 
     try {
       setLoggingOut(true);
-      await signOut(auth);
+      await logout();
       navigate("/login");
     } catch (error) {
       console.error("Logout error:", error);
@@ -1104,6 +1137,7 @@ function AdminMenu() {
             <form
               className="add-menu-form"
               onSubmit={handleSubmitMenuItem}
+              noValidate
             >
               <div className="form-group">
                 <label htmlFor="name">
@@ -1126,9 +1160,8 @@ function AdminMenu() {
               <div className="form-group">
                 <label htmlFor="category">Category</label>
 
-                <input
+                <select
                   id="category"
-                  type="text"
                   value={category}
                   onChange={(event) => {
                     const nextCategory = event.target.value;
@@ -1144,13 +1177,23 @@ function AdminMenu() {
                       }));
                     }
                   }}
-                  placeholder="Example: Coffee"
                   disabled={menuWritesLocked || saving}
                   required
-                />
+                >
+                  <option value="">Select a category</option>
+                  {categoryOptions.map((itemCategory) => (
+                    <option value={itemCategory} key={itemCategory}>
+                      {itemCategory.toUpperCase()}
+                      {itemCategory === category
+                        && !categories.includes(itemCategory)
+                        ? " (existing category)"
+                        : ""}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div className="form-group form-group-wide">
+              <div className={`form-group form-group-description${isSizeVariantCategory(category) ? " form-group-wide" : ""}`}>
                 <label htmlFor="description">
                   Description
                 </label>
@@ -1162,7 +1205,7 @@ function AdminMenu() {
                     setDescription(event.target.value)
                   }
                   placeholder="Describe the food or drink..."
-                  rows="4"
+                  rows="3"
                   disabled={menuWritesLocked || saving}
                   required
                 />
@@ -1180,7 +1223,7 @@ function AdminMenu() {
                         type="number"
                         min="0"
                         max="1000000"
-                        step="0.01"
+                        step="1"
                         value={sizePrices[size]}
                         onChange={(event) => {
                           const nextPrice = event.target.value;
@@ -1198,7 +1241,7 @@ function AdminMenu() {
                   </div>
                 ))
               ) : (
-                <div className="form-group">
+                <div className="form-group form-group-price">
                   <label htmlFor="price">Price</label>
 
                   <div className="price-input">
@@ -1209,7 +1252,7 @@ function AdminMenu() {
                       type="number"
                       min="0"
                       max="1000000"
-                      step="0.01"
+                      step="1"
                       value={price}
                       onChange={(event) =>
                         setPrice(event.target.value)

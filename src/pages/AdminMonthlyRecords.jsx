@@ -5,11 +5,12 @@ import {
   getDoc,
   getDocs,
 } from "firebase/firestore";
-import { onAuthStateChanged, signOut } from "firebase/auth";
+import { onAuthStateChanged } from "firebase/auth";
 import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
+import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
 import "../styles/AdminReviews.css";
@@ -566,7 +567,7 @@ function AdminMonthlyRecords() {
 
     try {
       setLoggingOut(true);
-      await signOut(auth);
+      await logout();
       navigate("/login");
     } catch (logoutError) {
       console.error("Logout error:", logoutError);

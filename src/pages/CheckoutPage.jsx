@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { onAuthStateChanged } from "firebase/auth";
+import { QRCodeSVG } from "qrcode.react";
 import {
   collection,
   doc,
@@ -50,6 +51,7 @@ import {
 import { getDeliveryFeeForBarangay } from "../utils/deliveryFees.js";
 import { isDeliveryAvailable } from "../utils/deliveryAvailability.js";
 import { getManilaDayState } from "../utils/manilaDay.js";
+import { buildOrderQrValue } from "../utils/orderQr";
 import {
   DEFAULT_ORDERING_STATUS,
   normalizeOrderingStatus,
@@ -1508,9 +1510,9 @@ function CheckoutPage() {
             <p className="checkout-eyebrow">ORDER REQUEST RECEIVED</p>
             <h1 id="checkout-success-title">Thank you for your order!</h1>
             <p>
-              Your request is with the Cactus Café team for review. Please take
-              a screenshot of your Order ID as proof of your order. Our staff
-              will use this to verify your order at the counter.
+              Your request is with the Cactus Café team for review. Keep this
+              Order ID handy for verification, and show the QR below to your
+              delivery rider at drop-off.
             </p>
             <div className="checkout-success-order-id">
               <div className="checkout-success-detail">
@@ -1539,6 +1541,21 @@ function CheckoutPage() {
                   </span>
                 )}
               </div>
+              <figure
+                className="checkout-success-qr"
+                aria-label="Order ID QR code"
+              >
+                <QRCodeSVG
+                  value={buildOrderQrValue(submittedOrderId)}
+                  size={220}
+                  level="M"
+                  includeMargin
+                  title={`Order ${submittedOrderId}`}
+                />
+                <figcaption>
+                  Present this QR to your rider at delivery drop-off.
+                </figcaption>
+              </figure>
               <div className="checkout-success-detail">
                 <span>Customer Name</span>
                 <div className="checkout-success-customer">

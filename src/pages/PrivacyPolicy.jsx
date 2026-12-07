@@ -80,9 +80,9 @@ function PrivacyPolicy() {
               <div>
                 <strong>At a glance</strong>
                 <p>
-                  The site uses Firebase Authentication and Firestore. Approved
-                  reviews may be displayed publicly with a generic customer
-                  name. Reservation forms may collect QR payment references
+                  The site uses Firebase Authentication and Firestore. Published
+                  customer reviews may be displayed publicly with a generic
+                  customer name. Reservation forms may collect QR payment references
                   for manual review; the site does not upload payment
                   screenshots or automatically verify payments.
                 </p>
@@ -207,7 +207,7 @@ function PrivacyPolicy() {
                 The application uses information to authenticate accounts,
                 maintain customer profiles, receive and review order requests,
                 arrange pickup or delivery, handle reservations, moderate and
-                display approved reviews, and send order or reservation
+                display published customer reviews, and send order or reservation
                 notifications. A Proof of Delivery photo, if taken, may be
                 used to confirm a handoff or resolve a delivery issue.
                 Information may also be used to respond to customer inquiries
@@ -245,9 +245,10 @@ function PrivacyPolicy() {
                 administrators when needed to manage orders, reservations,
                 reviews, and customer accounts. Google/Firebase processes
                 information to provide authentication and database services.
-                Approved review content is made publicly available as
-                described above. Authorized café staff can view a recorded
-                Proof of Delivery link in the order workflow. The external
+                Customer reviews are published automatically and may be
+                publicly available as described above. Authorized café staff
+                can view a recorded Proof of Delivery link in the order
+                workflow. The external
                 image host may receive a request when its link is opened or
                 previewed.
               </p>

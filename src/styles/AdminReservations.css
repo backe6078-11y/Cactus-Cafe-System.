@@ -347,6 +347,22 @@
     var(--reservation-shadow);
 }
 
+.pending-reservations-stat.is-active {
+  border-color: #b73532;
+  background: #fff8f7;
+  box-shadow:
+    0 0 0 2px rgb(183 53 50 / 12%),
+    var(--reservation-shadow);
+}
+
+.confirmed-reservations-stat.is-active {
+  border-color: var(--reservation-green);
+  background: #f5faf6;
+  box-shadow:
+    0 0 0 2px rgb(40 115 74 / 14%),
+    var(--reservation-shadow);
+}
+
 .overview-stat-icon {
   display: grid;
   width: 43px;
@@ -365,13 +381,13 @@
 }
 
 .pending-reservations-icon {
-  background: #fff5e8;
-  color: #b7782e;
+  background: #fff0ef;
+  color: #b73532;
 }
 
 .confirmed-reservations-icon {
-  background: #edf4fa;
-  color: #517a9b;
+  background: #eaf4ed;
+  color: var(--reservation-green);
 }
 
 .completed-reservations-icon {
@@ -403,6 +419,79 @@
 
 .overview-divider {
   display: none;
+}
+
+.reservations-arrival-reminder {
+  display: flex;
+  width: 100%;
+  min-height: 66px;
+  align-items: center;
+  gap: 13px;
+  margin: -11px 0 28px;
+  padding: 11px 16px;
+  border: 1px solid #e8e4d8;
+  border-radius: 13px;
+  background: #fffdf7;
+  color: var(--reservation-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.reservations-arrival-reminder:hover,
+.reservations-arrival-reminder.is-active {
+  border-color: #d3b87c;
+  background: #fff9e9;
+  box-shadow: 0 5px 16px rgb(76 58 22 / 7%);
+}
+
+.arrival-reminder-icon {
+  display: grid;
+  width: 39px;
+  height: 39px;
+  flex: 0 0 39px;
+  place-items: center;
+  border-radius: 12px;
+  background: #f5edda;
+  color: #8e6a25;
+  font-size: 21px;
+}
+
+.arrival-reminder-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.arrival-reminder-copy strong {
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.arrival-reminder-copy small {
+  color: var(--reservation-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.arrival-reminder-count {
+  display: grid;
+  min-width: 31px;
+  height: 31px;
+  flex: 0 0 auto;
+  place-items: center;
+  margin-left: auto;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #f5edda;
+  color: #76591f;
+  font-size: 12px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
 }
 
 .admin-reservations-profile {
@@ -620,6 +709,7 @@
 
 .reservation-status {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 7px;
   padding: 8px 11px;
@@ -636,13 +726,14 @@
 }
 
 .status-pending {
-  background: oklch(94% 0.05 85);
-  color: oklch(48% 0.12 75);
+  background: #fff0ef;
+  color: #aa2e2b;
 }
 
-.status-confirmed {
-  background: oklch(92% 0.045 220);
-  color: oklch(42% 0.11 220);
+.status-confirmed,
+.status-ongoing {
+  background: #eaf4ed;
+  color: #1d6840;
 }
 
 .status-completed {
@@ -653,6 +744,42 @@
 .status-cancelled {
   background: oklch(95% 0.04 25);
   color: var(--reservation-danger);
+}
+
+.reservation-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.reservation-new-badge,
+.reservation-arrival-badge {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 850;
+  line-height: 1.2;
+}
+
+.reservation-new-badge {
+  background: #edf3ff;
+  color: #365d9b;
+}
+
+.reservation-arrival-badge {
+  background: #fff7e7;
+  color: #815d1d;
+}
+
+.reservation-arrival-badge.is-soon {
+  background: #fff0e8;
+  color: #9a4c24;
 }
 
 .reservation-highlight {
@@ -1204,6 +1331,28 @@
     margin-bottom: 25px;
   }
 
+  .reservations-arrival-reminder {
+    min-height: 60px;
+    gap: 10px;
+    margin-top: -8px;
+    margin-bottom: 22px;
+    padding: 9px 11px;
+  }
+
+  .arrival-reminder-icon {
+    width: 35px;
+    height: 35px;
+    flex-basis: 35px;
+  }
+
+  .arrival-reminder-copy strong {
+    font-size: 11px;
+  }
+
+  .arrival-reminder-copy small {
+    font-size: 9px;
+  }
+
   .overview-stat {
     min-height: 75px;
     gap: 10px;
@@ -1250,7 +1399,28 @@
   }
 
   .reservation-card-header {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
     padding: 21px 18px;
+  }
+
+  .reservation-card-badges {
+    max-width: 100%;
+    justify-content: flex-start;
+    gap: 5px;
+  }
+
+  .reservation-new-badge,
+  .reservation-arrival-badge {
+    min-height: 27px;
+    padding: 5px 7px;
+    font-size: 8px;
+  }
+
+  .reservation-status {
+    padding: 7px 9px;
+    font-size: 9px;
   }
 
   .reservation-highlight {

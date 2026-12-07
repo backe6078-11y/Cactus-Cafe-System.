@@ -4,6 +4,8 @@
 .admin-reviews-sidebar,
 .payments-sidebar,
 .admin-users-sidebar {
+  height: 100vh;
+  height: 100dvh;
   min-height: 0;
   overflow: hidden;
   padding-block: 18px 14px;

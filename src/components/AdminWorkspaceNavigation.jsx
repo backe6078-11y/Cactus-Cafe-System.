@@ -4,14 +4,8 @@ import { useAuth } from "../context/Authcontext";
 const workspaceLinks = [
   {
     icon: "◉",
-    label: "Ordering & Reservations Status",
+    label: "Ordering & Reservation Settings",
     to: "/admin/ordering-status",
-    role: "admin",
-  },
-  {
-    icon: "⚙",
-    label: "Delivery Settings",
-    to: "/admin/delivery-settings",
     role: "admin",
   },
   { icon: "☆", label: "Reviews", to: "/admin/reviews", role: "admin" },
@@ -33,7 +27,12 @@ const workspaceLinks = [
     to: "/admin/menu",
     role: "staff",
   },
-  { icon: "↗", label: "Orders", to: "/admin/orders", role: "staff" },
+  {
+    icon: "↗",
+    label: "Orders",
+    to: "/admin/orders",
+    role: "staff",
+  },
   {
     icon: "₱",
     label: "Payment Management",
@@ -50,7 +49,9 @@ const workspaceLinks = [
 
 function AdminWorkspaceNavigation({ classPrefix, onNavigate }) {
   const { role } = useAuth();
-  const visibleLinks = workspaceLinks.filter((link) => link.role === role);
+  const visibleLinks = workspaceLinks.filter(
+    (link) => link.role === role || link.roles?.includes(role),
+  );
 
   return visibleLinks.map(({ icon, label, to }) => (
     <NavLink

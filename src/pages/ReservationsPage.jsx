@@ -16,7 +16,6 @@ import {
 } from "firebase/firestore";
 import { Link, useNavigate } from "react-router-dom";
 import AvailabilityNotice from "../components/AvailabilityNotice";
-import SiteFooter from "../components/SiteFooter";
 import {
   CAFE_CONTACT_PHONE,
   CAFE_CONTACT_PHONE_TEL,
@@ -1644,7 +1643,6 @@ function ReservationsPage() {
         </div>
       )}
       </main>
-      <SiteFooter />
     </>
   );
 }

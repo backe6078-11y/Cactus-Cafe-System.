@@ -3,7 +3,6 @@ import { collection, getDocs, orderBy, query } from "firebase/firestore";
 import { Link } from "react-router-dom";
 import { db } from "../services/firebase";
 import { maskCustomerName } from "../utils/maskCustomerName";
-import SiteFooter from "../components/SiteFooter";
 import "../styles/HomePage.css";
 
 const cafeImages = {
@@ -61,9 +60,12 @@ function HomePage() {
   const [menuItems, setMenuItems] = useState([]);
   const [menuLoading, setMenuLoading] = useState(true);
   const [menuError, setMenuError] = useState(false);
+  const customerVisibleReviews = publicReviews.filter(
+    (review) => review.isHidden !== true,
+  );
   const visiblePublicReviews = showAllPublicReviews
-    ? publicReviews
-    : publicReviews.slice(0, 6);
+    ? customerVisibleReviews
+    : customerVisibleReviews.slice(0, 6);
 
   useEffect(() => {
     let isCurrent = true;
@@ -328,7 +330,7 @@ function HomePage() {
                 Try again
               </button>
             </div>
-          ) : publicReviews.length === 0 ? (
+          ) : customerVisibleReviews.length === 0 ? (
             <p className="reviews-message">
               No reviews to share just yet.
             </p>
@@ -387,7 +389,7 @@ function HomePage() {
           )}
           {!reviewsLoading &&
             !reviewsError &&
-            publicReviews.length > 6 && (
+            customerVisibleReviews.length > 6 && (
               <button
                 type="button"
                 className="public-reviews-toggle"
@@ -397,7 +399,7 @@ function HomePage() {
               >
                 {showAllPublicReviews
                   ? "Show fewer reviews"
-                  : `Show other customer reviews (${publicReviews.length - 6})`}
+                  : `Show other customer reviews (${customerVisibleReviews.length - 6})`}
               </button>
             )}
         </section>
@@ -475,7 +477,6 @@ function HomePage() {
         </section>
       </main>
 
-      <SiteFooter />
     </>
   );
 }

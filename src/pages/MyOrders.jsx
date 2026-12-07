@@ -13,15 +13,18 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { useAuth } from "../context/Authcontext";
+import OrderQrModal from "../components/OrderQrModal";
 import { auth, db } from "../services/firebase";
 import {
   loadCustomerPaymentHistory,
   submitQrPaymentReference,
 } from "../services/paymentRecordService";
 import { normalizeDeliveryProofUrl } from "../utils/deliveryProofUrl.js";
+import { registerMobileRefreshHandler } from "../utils/mobileRefresh";
+import { parseOrderQrValue } from "../utils/orderQr";
 import {
   DELIVERY_WAITING_FEE,
   formatDeliveryGraceRemaining,
@@ -587,9 +590,11 @@ function OrderStatusTracker({
 
 function MyOrders() {
   const navigate = useNavigate();
-  const { user, role } = useAuth();
+  const [searchParams] = useSearchParams();
+  const { user, role, roleError } = useAuth();
 
   const [orders, setOrders] = useState([]);
+  const [orderQrOrder, setOrderQrOrder] = useState(null);
   const [activeOrderTab, setActiveOrderTab] = useState("active");
   const [tabStorageReadyForUser, setTabStorageReadyForUser] = useState("");
   const [loading, setLoading] = useState(true);
@@ -625,6 +630,8 @@ function MyOrders() {
   const retryAfterInitialReadsRef = useRef(false);
   const retryInProgressRef = useRef(false);
   const readUserIdRef = useRef("");
+  const autoOpenedOrderQrRef = useRef("");
+  const queriedOrderId = parseOrderQrValue(searchParams.get("orderId"));
   const wasOfflineRef = useRef(
     typeof navigator !== "undefined" && !navigator.onLine
   );
@@ -897,6 +904,25 @@ function MyOrders() {
     navigate,
   ]);
 
+  useEffect(() => registerMobileRefreshHandler(async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) return;
+
+    await Promise.all([
+      loadOrders(currentUser),
+      loadReviewCount(currentUser),
+      loadOrderRequests(currentUser),
+      loadMenuItems(),
+      loadPaymentData(currentUser),
+    ]);
+  }), [
+    loadMenuItems,
+    loadOrderRequests,
+    loadOrders,
+    loadPaymentData,
+    loadReviewCount,
+  ]);
+
   useEffect(() => {
     const handleOffline = () => {
       wasOfflineRef.current = true;
@@ -1060,11 +1086,39 @@ function MyOrders() {
   const visibleOrders = activeOrderTab === "active"
     ? activeOrders
     : orderHistory;
+
+  useEffect(() => {
+    if (!queriedOrderId) {
+      autoOpenedOrderQrRef.current = "";
+      return;
+    }
+
+    const autoOpenKey = `${user?.uid || ""}:${queriedOrderId}`;
+    if (
+      loading
+      || !user?.uid
+      || autoOpenedOrderQrRef.current === autoOpenKey
+    ) {
+      return;
+    }
+
+    const matchingOrder = orders.find(
+      (order) => order.id === queriedOrderId && order.customerId === user.uid,
+    );
+    if (!matchingOrder) return;
+
+    autoOpenedOrderQrRef.current = autoOpenKey;
+    setOrderQrOrder(matchingOrder);
+  }, [loading, orders, queriedOrderId, user?.uid]);
+
+  const handleCloseOrderQr = useCallback(() => {
+    setOrderQrOrder(null);
+  }, []);
   const hasStaleData = [...failedReadsRef.current].some((readKey) =>
     successfulReadsRef.current.has(readKey)
   );
   const showConnectivityNotice =
-    !isOnline || isRetryingFailedReads || hasStaleData;
+    !isOnline || isRetryingFailedReads || hasStaleData || Boolean(roleError);
   const connectivityNotice = showConnectivityNotice && (
     <div className="orders-connectivity-notice" role="status" aria-live="polite">
       <span className="orders-connectivity-indicator" aria-hidden="true" />
@@ -1073,7 +1127,9 @@ function MyOrders() {
           ? "You're offline. Any order details shown may be out of date."
           : isRetryingFailedReads
             ? "Back online. Retrying only the details that failed to load."
-            : "Some order details may be out of date. Use the available retry option if needed."}
+            : roleError
+              ? `${roleError} You can still view orders linked to your account.`
+              : "Some order details may be out of date. Use the available retry option if needed."}
       </p>
     </div>
   );
@@ -1618,6 +1674,13 @@ function MyOrders() {
                           <span className="status-indicator" />
                           {normalizedStatus}
                         </span>
+                        <button
+                          type="button"
+                          className="order-qr-show-button"
+                          onClick={() => setOrderQrOrder(order)}
+                        >
+                          Show Order QR
+                        </button>
                       </div>
                     </div>
 
@@ -2224,6 +2287,12 @@ function MyOrders() {
           )}
         </section>
       </section>
+      {orderQrOrder && (
+        <OrderQrModal
+          order={orderQrOrder}
+          onClose={handleCloseOrderQr}
+        />
+      )}
     </main>
   );
 }

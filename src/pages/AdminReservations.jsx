@@ -4,13 +4,15 @@ import {
   getDocs,
   doc,
   getDoc,
+  onSnapshot,
 } from "firebase/firestore";
-import { onAuthStateChanged, signOut } from "firebase/auth";
+import { onAuthStateChanged } from "firebase/auth";
 import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
 import { useAuth } from "../context/Authcontext";
+import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
 import { getReservationDateString } from "../services/orderingStatus";
 import { getEffectiveRole } from "../utils/userRole";
@@ -27,6 +29,69 @@ const STATUS_OPTIONS = [
   "Completed",
   "Cancelled",
 ];
+
+const ARRIVAL_WINDOW_MS = 3 * 60 * 60 * 1000;
+const ACTIVE_RESERVATION_STATUSES = new Set(["confirmed", "ongoing"]);
+
+const isActiveReservation = (status) =>
+  ACTIVE_RESERVATION_STATUSES.has(String(status || "").toLowerCase());
+
+const sortReservations = (reservationList) =>
+  reservationList.sort((firstReservation, secondReservation) => {
+    const firstDate = firstReservation.createdAt?.toDate
+      ? firstReservation.createdAt.toDate()
+      : new Date(0);
+
+    const secondDate = secondReservation.createdAt?.toDate
+      ? secondReservation.createdAt.toDate()
+      : new Date(0);
+
+    return secondDate - firstDate;
+  });
+
+const getLocalDateString = (date) =>
+  [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+
+const getArrivalReminderLabel = (reservation, now) => {
+  const status = String(reservation.status || "Pending").toLowerCase();
+  if (status !== "pending" && !isActiveReservation(status)) return "";
+
+  const dateString =
+    getReservationDateString(reservation.reservationDate) ||
+    getReservationDateString(reservation.date);
+  if (!dateString) return "";
+
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (dateString === getLocalDateString(tomorrow)) {
+    return "Arriving Tomorrow";
+  }
+
+  if (dateString !== getLocalDateString(now)) return "";
+
+  const time = String(
+    reservation.reservationTime || reservation.time || "",
+  ).trim();
+  const timeMatch = time.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+  if (!timeMatch) return "";
+
+  const bookingDate = new Date(now);
+  bookingDate.setHours(
+    Number(timeMatch[1]),
+    Number(timeMatch[2]),
+    0,
+    0,
+  );
+  const timeUntilBooking = bookingDate.getTime() - now.getTime();
+
+  return timeUntilBooking > 0 && timeUntilBooking <= ARRIVAL_WINDOW_MS
+    ? "Coming Up Soon"
+    : "";
+};
 
 const formatDate = (timestamp) => {
   if (!timestamp?.toDate) {
@@ -115,7 +180,11 @@ function AdminReservations() {
   const { role } = useAuth();
 
   const receiptDialogRef = useRef(null);
+  const reservationsUnsubscribeRef = useRef(null);
+  const reservationsSnapshotInitializedRef = useRef(false);
+  const knownReservationIdsRef = useRef(new Set());
   const [reservations, setReservations] = useState([]);
+  const [newReservationIds, setNewReservationIds] = useState(() => new Set());
   const [receiptPreview, setReceiptPreview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
@@ -130,6 +199,8 @@ function AdminReservations() {
 
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [arrivalFilter, setArrivalFilter] = useState(false);
+  const [currentTime, setCurrentTime] = useState(() => new Date());
 
   useEffect(() => {
     const dialog = receiptDialogRef.current;
@@ -150,22 +221,12 @@ function AdminReservations() {
         collection(db, "reservations")
       );
 
-      const reservationList = snapshot.docs
-        .map((reservationDoc) => ({
+      const reservationList = sortReservations(
+        snapshot.docs.map((reservationDoc) => ({
           id: reservationDoc.id,
           ...reservationDoc.data(),
-        }))
-        .sort((firstReservation, secondReservation) => {
-          const firstDate = firstReservation.createdAt?.toDate
-            ? firstReservation.createdAt.toDate()
-            : new Date(0);
-
-          const secondDate = secondReservation.createdAt?.toDate
-            ? secondReservation.createdAt.toDate()
-            : new Date(0);
-
-          return secondDate - firstDate;
-        });
+        })),
+      );
 
       setReservations(reservationList);
       return true;
@@ -181,6 +242,81 @@ function AdminReservations() {
       );
       return false;
     }
+  }, []);
+
+  const subscribeReservations = useCallback(() => {
+    reservationsUnsubscribeRef.current?.();
+    reservationsSnapshotInitializedRef.current = false;
+    knownReservationIdsRef.current = new Set();
+    setNewReservationIds(new Set());
+    setError("");
+    setLoading(true);
+
+    reservationsUnsubscribeRef.current = onSnapshot(
+      collection(db, "reservations"),
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        const reservationList = sortReservations(
+          snapshot.docs.map((reservationDoc) => ({
+            id: reservationDoc.id,
+            ...reservationDoc.data(),
+          })),
+        );
+        setReservations(reservationList);
+        setLoading(false);
+
+        if (snapshot.metadata.fromCache) return;
+
+        if (!reservationsSnapshotInitializedRef.current) {
+          knownReservationIdsRef.current = new Set(
+            snapshot.docs.map((reservationDoc) => reservationDoc.id),
+          );
+          reservationsSnapshotInitializedRef.current = true;
+          return;
+        }
+
+        const addedIds = [];
+        const clearedIds = [];
+        const currentIds = new Set(
+          snapshot.docs.map((reservationDoc) => reservationDoc.id),
+        );
+
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            if (!knownReservationIdsRef.current.has(change.doc.id)) {
+              addedIds.push(change.doc.id);
+            }
+          } else if (
+            change.type === "modified" ||
+            change.type === "removed"
+          ) {
+            clearedIds.push(change.doc.id);
+          }
+        });
+
+        knownReservationIdsRef.current = currentIds;
+
+        if (addedIds.length > 0 || clearedIds.length > 0) {
+          setNewReservationIds((currentIdsWithBadges) => {
+            const nextIds = new Set(currentIdsWithBadges);
+            addedIds.forEach((id) => nextIds.add(id));
+            clearedIds.forEach((id) => nextIds.delete(id));
+            return nextIds;
+          });
+        }
+
+        if (addedIds.length > 0) {
+          setNotice(
+            `${addedIds.length} new reservation${addedIds.length === 1 ? "" : "s"} received.`,
+          );
+        }
+      },
+      (loadError) => {
+        console.error("Error subscribing to reservations:", loadError);
+        setLoading(false);
+        setError("Unable to load live reservations. Please try again.");
+      },
+    );
   }, []);
 
   const loadBlockedPhones = useCallback(async () => {
@@ -210,10 +346,17 @@ function AdminReservations() {
   }, []);
 
   useEffect(() => {
+    let isActive = true;
+    let authCheckGeneration = 0;
     const unsubscribe = onAuthStateChanged(
       auth,
       async (currentUser) => {
+        const generation = ++authCheckGeneration;
+        reservationsUnsubscribeRef.current?.();
+        reservationsUnsubscribeRef.current = null;
+        if (!isActive) return;
         if (!currentUser) {
+          setLoading(false);
           navigate("/login", { replace: true });
           return;
         }
@@ -229,8 +372,10 @@ function AdminReservations() {
           );
 
           const userSnapshot = await getDoc(userRef);
+          if (!isActive || generation !== authCheckGeneration) return;
 
           if (!userSnapshot.exists()) {
+            setLoading(false);
             alert("User profile not found.");
             navigate("/login", { replace: true });
             return;
@@ -241,6 +386,7 @@ function AdminReservations() {
           const userRole = getEffectiveRole(userData);
 
           if (userRole !== "admin" && userRole !== "staff") {
+            setLoading(false);
             alert(
               "Access denied. Administrator account required."
             );
@@ -252,24 +398,39 @@ function AdminReservations() {
             return;
           }
 
-          await Promise.all([loadReservations(), loadBlockedPhones()]);
+          subscribeReservations();
+          await loadBlockedPhones();
         } catch (accessError) {
+          if (!isActive || generation !== authCheckGeneration) return;
           console.error(
             "Error checking administrator access:",
             accessError
           );
 
+          setLoading(false);
           setError(
             "Unable to verify administrator access."
           );
-        } finally {
-          setLoading(false);
         }
       }
     );
 
-    return () => unsubscribe();
-  }, [loadBlockedPhones, loadReservations, navigate]);
+    return () => {
+      isActive = false;
+      authCheckGeneration += 1;
+      unsubscribe();
+      reservationsUnsubscribeRef.current?.();
+      reservationsUnsubscribeRef.current = null;
+    };
+  }, [loadBlockedPhones, navigate, subscribeReservations]);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(
+      () => setCurrentTime(new Date()),
+      60 * 1000,
+    );
+    return () => window.clearInterval(intervalId);
+  }, []);
 
   const handlePhoneBlocked = useCallback((phone) => {
     setBlockedPhonesByNumber((currentPhones) => ({
@@ -309,6 +470,15 @@ function AdminReservations() {
     reservation.contactNumber ||
     "Not specified";
 
+  const arrivalLabelsById = useMemo(() => {
+    const labels = new Map();
+    reservations.forEach((reservation) => {
+      const label = getArrivalReminderLabel(reservation, currentTime);
+      if (label) labels.set(reservation.id, label);
+    });
+    return labels;
+  }, [currentTime, reservations]);
+
   const filteredReservations = useMemo(() => {
     const normalizedSearch = searchTerm.toLowerCase().trim();
 
@@ -317,6 +487,7 @@ function AdminReservations() {
 
       const matchesStatus =
         statusFilter === "All" ||
+        (statusFilter === "Confirmed" && isActiveReservation(currentStatus)) ||
         currentStatus === statusFilter;
 
       const searchableText = `
@@ -331,10 +502,12 @@ function AdminReservations() {
       const matchesSearch =
         normalizedSearch === "" ||
         searchableText.includes(normalizedSearch);
+      const matchesArrival =
+        !arrivalFilter || arrivalLabelsById.has(reservation.id);
 
-      return matchesStatus && matchesSearch;
+      return matchesStatus && matchesSearch && matchesArrival;
     });
-  }, [reservations, searchTerm, statusFilter]);
+  }, [arrivalFilter, arrivalLabelsById, reservations, searchTerm, statusFilter]);
 
   const statistics = useMemo(() => {
     const pending = reservations.filter(
@@ -344,9 +517,7 @@ function AdminReservations() {
     ).length;
 
     const confirmed = reservations.filter(
-      (reservation) =>
-        String(reservation.status || "").toLowerCase() ===
-        "confirmed"
+      (reservation) => isActiveReservation(reservation.status)
     ).length;
 
     const completed = reservations.filter(
@@ -362,6 +533,8 @@ function AdminReservations() {
       completed,
     };
   }, [reservations]);
+
+  const arrivalReminderCount = arrivalLabelsById.size;
 
   const handleRefresh = async () => {
     try {
@@ -453,7 +626,7 @@ function AdminReservations() {
 
     try {
       setLoggingOut(true);
-      await signOut(auth);
+      await logout();
       navigate("/login");
     } catch (logoutError) {
       console.error("Logout error:", logoutError);
@@ -599,7 +772,10 @@ function AdminReservations() {
               type="button"
               className={`overview-stat overview-stat-button${statusFilter === "All" ? " is-active" : ""}`}
               aria-pressed={statusFilter === "All"}
-              onClick={() => setStatusFilter("All")}
+              onClick={() => {
+                setStatusFilter("All");
+                setArrivalFilter(false);
+              }}
             >
               <span
                 className="overview-stat-icon total-reservations-icon"
@@ -615,9 +791,13 @@ function AdminReservations() {
 
             <button
               type="button"
-              className={`overview-stat overview-stat-button${statusFilter === "Pending" ? " is-active" : ""}`}
+              className={`overview-stat overview-stat-button pending-reservations-stat${statusFilter === "Pending" ? " is-active" : ""}`}
               aria-pressed={statusFilter === "Pending"}
-              onClick={() => setStatusFilter("Pending")}
+              aria-label={`Pending review: ${statistics.pending}`}
+              onClick={() => {
+                setStatusFilter("Pending");
+                setArrivalFilter(false);
+              }}
             >
               <span
                 className="overview-stat-icon pending-reservations-icon"
@@ -626,16 +806,20 @@ function AdminReservations() {
                 <ReservationStatIcon name="pending" />
               </span>
               <span className="overview-stat-copy">
-                <span>Pending</span>
+                <span>Pending review</span>
                 <strong>{statistics.pending}</strong>
               </span>
             </button>
 
             <button
               type="button"
-              className={`overview-stat overview-stat-button${statusFilter === "Confirmed" ? " is-active" : ""}`}
+              className={`overview-stat overview-stat-button confirmed-reservations-stat${statusFilter === "Confirmed" ? " is-active" : ""}`}
               aria-pressed={statusFilter === "Confirmed"}
-              onClick={() => setStatusFilter("Confirmed")}
+              aria-label={`Active or ongoing: ${statistics.confirmed}`}
+              onClick={() => {
+                setStatusFilter("Confirmed");
+                setArrivalFilter(false);
+              }}
             >
               <span
                 className="overview-stat-icon confirmed-reservations-icon"
@@ -644,7 +828,7 @@ function AdminReservations() {
                 <ReservationStatIcon name="confirmed" />
               </span>
               <span className="overview-stat-copy">
-                <span>Confirmed</span>
+                <span>Active / ongoing</span>
                 <strong>{statistics.confirmed}</strong>
               </span>
             </button>
@@ -653,7 +837,10 @@ function AdminReservations() {
               type="button"
               className={`overview-stat overview-stat-button${statusFilter === "Completed" ? " is-active" : ""}`}
               aria-pressed={statusFilter === "Completed"}
-              onClick={() => setStatusFilter("Completed")}
+              onClick={() => {
+                setStatusFilter("Completed");
+                setArrivalFilter(false);
+              }}
             >
               <span
                 className="overview-stat-icon completed-reservations-icon"
@@ -667,6 +854,24 @@ function AdminReservations() {
               </span>
             </button>
           </section>
+
+          <button
+            type="button"
+            className={`reservations-arrival-reminder${arrivalFilter ? " is-active" : ""}`}
+            aria-pressed={arrivalFilter}
+            onClick={() => {
+              const nextFilter = !arrivalFilter;
+              setArrivalFilter(nextFilter);
+              if (nextFilter) setStatusFilter("All");
+            }}
+          >
+            <span className="arrival-reminder-icon" aria-hidden="true">◷</span>
+            <span className="arrival-reminder-copy">
+              <strong>Staff arrival reminders</strong>
+              <small>Tomorrow or within the next 3 hours</small>
+            </span>
+            <span className="arrival-reminder-count">{arrivalReminderCount}</span>
+          </button>
 
           {notice && (
             <div className="reservations-notice" role="status">
@@ -698,7 +903,7 @@ function AdminReservations() {
               <button
                 type="button"
                 className="admin-retry-button"
-                onClick={loadReservations}
+                onClick={subscribeReservations}
               >
                 Try again
               </button>
@@ -732,7 +937,10 @@ function AdminReservations() {
                 className="reservation-filter"
                 value={statusFilter}
                 onChange={(event) =>
-                  setStatusFilter(event.target.value)
+                  {
+                    setStatusFilter(event.target.value);
+                    setArrivalFilter(false);
+                  }
                 }
               >
                 <option value="All">All statuses</option>
@@ -799,6 +1007,7 @@ function AdminReservations() {
               {filteredReservations.map((reservation) => {
                 const currentStatus =
                   reservation.status || "Pending";
+                const arrivalLabel = arrivalLabelsById.get(reservation.id);
 
                 return (
                   <article
@@ -824,14 +1033,25 @@ function AdminReservations() {
                         </p>
                       </div>
 
-                      <span
-                        className={`reservation-status status-${getStatusClass(
-                          currentStatus
-                        )}`}
-                      >
-                        <span className="status-dot" />
-                        {currentStatus}
-                      </span>
+                      <div className="reservation-card-badges">
+                        {newReservationIds.has(reservation.id) && (
+                          <span className="reservation-new-badge">New booking</span>
+                        )}
+                        {arrivalLabel && (
+                          <span className={`reservation-arrival-badge${arrivalLabel === "Coming Up Soon" ? " is-soon" : ""}`}>
+                            <span className="status-dot" />
+                            {arrivalLabel}
+                          </span>
+                        )}
+                        <span
+                          className={`reservation-status status-${getStatusClass(
+                            currentStatus
+                          )}`}
+                        >
+                          <span className="status-dot" />
+                          {currentStatus}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="reservation-highlight">

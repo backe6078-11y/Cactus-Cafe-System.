@@ -1498,6 +1498,34 @@
   overflow-wrap: anywhere;
 }
 
+.checkout-success-qr {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--checkout-border);
+  border-radius: 12px;
+  background: #fff;
+  text-align: center;
+}
+
+.checkout-success-qr svg {
+  display: block;
+  width: min(220px, 100%);
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.checkout-success-qr figcaption {
+  max-width: 30ch;
+  color: var(--checkout-muted);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
 .checkout-success-detail > strong {
   color: var(--checkout-green);
   font-size: 13px;

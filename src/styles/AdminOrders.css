@@ -2115,7 +2115,7 @@
 .admin-orders-sidebar {
   position: fixed;
   z-index: 20;
-  inset: 0 auto 0 0;
+  inset: 0 auto auto 0;
   display: flex;
   width: 256px;
   flex-direction: column;
@@ -2591,9 +2591,25 @@
   white-space: nowrap;
 }
 
-.admin-orders-profile-copy small {
-  color: var(--orders-admin-muted);
-  font-size: 10px;
+.admin-orders-profile-role {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 850;
+  line-height: 1.2;
+}
+
+.admin-orders-profile-role.is-admin {
+  background: var(--orders-admin-green-soft);
+  color: var(--orders-admin-green-dark);
+}
+
+.admin-orders-profile-role.is-staff {
+  background: #f2f0e8;
+  color: #716241;
 }
 
 .admin-orders-mobile-toggle,
@@ -3319,6 +3335,10 @@
   }
 
   .admin-orders-profile-copy {
+    gap: 0;
+  }
+
+  .admin-orders-profile-copy strong {
     display: none;
   }
 
@@ -3802,5 +3822,525 @@
 @media (max-width: 600px) {
   .delivery-operations .unreachable-order-button {
     width: 100%;
+  }
+}
+
+.rider-assignment-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 14px 27px;
+  border-bottom: 1px solid var(--orders-admin-border);
+  background: #fbfdfb;
+}
+
+.rider-assignment-current {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+}
+
+.rider-assignment-current .order-label {
+  margin: 0;
+}
+
+.rider-assignment-badge,
+.rider-assignment-unassigned {
+  display: inline-flex;
+  min-height: 27px;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 850;
+}
+
+.rider-assignment-badge {
+  background: var(--orders-admin-green-soft);
+  color: var(--orders-admin-green-dark);
+}
+
+.rider-assignment-unassigned {
+  background: #f1f3f1;
+  color: var(--orders-admin-muted);
+}
+
+.rider-assignment-controls {
+  display: flex;
+  min-width: min(100%, 430px);
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.rider-assignment-controls select {
+  width: min(100%, 280px);
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--orders-admin-border);
+  border-radius: 10px;
+  background: var(--orders-admin-surface);
+  color: var(--orders-admin-ink);
+  font: inherit;
+  font-size: 11px;
+}
+
+.rider-assignment-button {
+  min-height: 38px;
+  flex: 0 0 auto;
+  padding: 0 13px;
+  border: 1px solid var(--orders-admin-green);
+  border-radius: 10px;
+  background: var(--orders-admin-green);
+  color: var(--orders-admin-surface);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 850;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.rider-assignment-button:hover:not(:disabled) {
+  border-color: var(--orders-admin-green-dark);
+  background: var(--orders-admin-green-dark);
+}
+
+.rider-assignment-button:disabled,
+.rider-assignment-controls select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.rider-assignment-button:focus-visible,
+.rider-assignment-controls select:focus-visible {
+  outline: 3px solid var(--orders-admin-orange);
+  outline-offset: 2px;
+}
+
+.rider-assignment-lock-note {
+  flex: 0 0 100%;
+  margin: -4px 0 0;
+  color: var(--orders-admin-muted);
+  font-size: 10px;
+}
+
+@media (max-width: 700px) {
+  .rider-assignment-panel {
+    align-items: stretch;
+    padding-inline: 18px;
+  }
+
+  .rider-assignment-controls {
+    min-width: 100%;
+  }
+
+  .rider-assignment-controls select {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 420px) {
+  .rider-assignment-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .rider-assignment-controls select,
+  .rider-assignment-button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rider-assignment-button {
+    transition: none;
+  }
+}
+
+.order-qr-scan-button {
+  min-height: 39px;
+  padding: 0 14px;
+  border: 1px solid var(--orders-admin-green);
+  border-radius: 8px;
+  background: var(--orders-admin-green);
+  color: #fff;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 850;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    transform 160ms ease;
+}
+
+.order-qr-scan-button:hover {
+  border-color: var(--orders-admin-green-dark);
+  background: var(--orders-admin-green-dark);
+  transform: translateY(-1px);
+}
+
+.order-qr-scan-button:focus-visible {
+  outline: 3px solid var(--orders-admin-orange);
+  outline-offset: 3px;
+}
+
+.admin-order-card.is-qr-highlighted {
+  position: relative;
+  z-index: 1;
+  border-color: var(--orders-admin-green);
+  box-shadow:
+    0 0 0 3px rgb(40 115 74 / 20%),
+    0 14px 32px rgb(26 55 37 / 13%);
+  animation: order-qr-card-highlight 750ms ease-in-out 2 alternate;
+}
+
+@keyframes order-qr-card-highlight {
+  from {
+    box-shadow:
+      0 0 0 2px rgb(40 115 74 / 12%),
+      0 8px 26px rgb(26 55 37 / 7%);
+  }
+  to {
+    box-shadow:
+      0 0 0 5px rgb(40 115 74 / 25%),
+      0 14px 32px rgb(26 55 37 / 15%);
+  }
+}
+
+@media (max-width: 600px) {
+  .order-qr-scan-button {
+    width: 100%;
+    min-height: 42px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .order-qr-scan-button,
+  .admin-order-card.is-qr-highlighted {
+    animation: none;
+    transition: none;
+  }
+}
+
+.admin-orders-view-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  margin-bottom: 22px;
+}
+
+.admin-orders-view-toolbar .admin-orders-view-switcher {
+  flex: 1 1 500px;
+  width: min(100%, 640px);
+  max-width: 640px;
+  margin: 0;
+}
+
+.admin-orders-topbar-scan {
+  display: inline-flex;
+  min-height: 48px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding-inline: 16px;
+  border: 2px solid var(--orders-admin-orange);
+  box-shadow: 0 5px 14px rgb(26 55 37 / 12%);
+  white-space: nowrap;
+}
+
+.admin-orders-topbar-scan svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+
+.admin-orders-topbar .order-qr-scan-button:hover {
+  border-color: var(--orders-admin-orange);
+}
+
+@media (max-width: 760px) {
+  .admin-orders-view-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 9px;
+  }
+
+  .admin-orders-view-toolbar .admin-orders-view-switcher {
+    grid-column: 1 / -1;
+    width: 100%;
+    max-width: none;
+  }
+
+  .admin-orders-topbar-scan {
+    justify-self: end;
+  }
+}
+
+@media (max-width: 600px) {
+  .admin-orders-view-toolbar {
+    gap: 8px;
+  }
+
+  .admin-orders-topbar-scan {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 380px) {
+  .admin-orders-view-tab {
+    gap: 4px;
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+
+  .admin-orders-view-tab > svg {
+    width: 16px;
+    height: 16px;
+    flex-basis: 16px;
+  }
+
+  .admin-orders-view-tab-label {
+    overflow-wrap: anywhere;
+  }
+
+  .admin-orders-tab-count {
+    min-width: 22px;
+    min-height: 22px;
+    gap: 0;
+    padding-inline: 5px;
+    font-size: 10px;
+  }
+}
+
+.request-list {
+  gap: 10px;
+}
+
+.request-card .request-card-header {
+  display: block;
+  padding: 10px 14px;
+}
+
+.request-card-header-main {
+  display: grid;
+  grid-template-areas: "reference order-id date status";
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.request-card-header-main > .order-reference-heading {
+  grid-area: reference;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.request-card-header-main > .customer-order-id-block {
+  display: flex;
+  grid-area: order-id;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+}
+
+.request-card-header-main > .order-date {
+  grid-area: date;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.request-card-header-main > .order-status {
+  grid-area: status;
+  justify-self: end;
+  white-space: nowrap;
+}
+
+.request-card .order-reference-pill {
+  padding: 3px 7px;
+  font-size: 9px;
+}
+
+.request-card .customer-order-id-block > .order-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.request-card .customer-order-id-pill {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 8px;
+}
+
+.request-card .customer-order-id-pill code {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.request-card .customer-order-id-copy {
+  min-height: 27px;
+  padding: 3px 8px;
+}
+
+.request-card .request-info {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 11px;
+  padding: 10px 16px;
+}
+
+.request-card .request-info > div {
+  gap: 3px;
+}
+
+.request-card .request-info .admin-phone-control {
+  margin-top: 1px;
+}
+
+.request-card .request-details {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 12px 16px;
+}
+
+.request-card .request-details > section {
+  min-width: 0;
+}
+
+.request-card .request-details h4 {
+  margin-bottom: 7px;
+}
+
+.request-card .request-details ul {
+  gap: 5px;
+}
+
+.request-card .request-details li {
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.request-card .request-details li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.request-card .request-notes {
+  gap: 6px;
+}
+
+.request-card .request-notes p {
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.request-card .request-notes strong {
+  min-width: 0;
+}
+
+.request-card .request-details .request-pricing {
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.request-card .request-details .request-pricing-toggle {
+  min-height: 32px;
+  width: fit-content;
+  padding-inline: 10px;
+}
+
+.request-card .request-details > .request-gcash-payment,
+.request-card .request-details > .request-payment-selection-state {
+  grid-column: 1 / -1;
+}
+
+.request-card .request-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 16px;
+  border-top: 1px solid var(--orders-admin-border);
+  background: #fbfcfb;
+}
+
+.request-card .request-card-actions .request-pricing-toggle {
+  min-height: 34px;
+  width: auto;
+  min-width: 160px;
+}
+
+@media (max-width: 900px) {
+  .request-card-header-main {
+    grid-template-areas:
+      "reference status"
+      "order-id order-id"
+      "date date";
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 7px 10px;
+  }
+}
+
+@media (max-width: 640px) {
+  .request-card .request-info {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 9px 12px;
+  }
+
+  .request-card .request-info > div:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  .request-card .request-details {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 11px;
+    padding: 11px 12px;
+  }
+
+  .request-card .request-details .request-pricing-toggle {
+    width: 100%;
+  }
+
+  .request-card .request-card-actions {
+    padding: 9px 12px;
+  }
+
+  .request-card .request-card-actions .request-pricing-toggle {
+    width: 100%;
+  }
+}
+
+@media (max-width: 380px) {
+  .request-card .request-card-header {
+    padding: 9px 10px;
+  }
+
+  .request-card-header-main {
+    gap: 6px 8px;
+  }
+
+  .request-card .request-info {
+    padding-inline: 10px;
+  }
+
+  .request-card .request-details {
+    padding-inline: 10px;
   }
 }

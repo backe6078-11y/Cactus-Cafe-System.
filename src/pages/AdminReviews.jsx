@@ -13,11 +13,12 @@ import {
   serverTimestamp,
   writeBatch,
 } from "firebase/firestore";
-import { onAuthStateChanged, signOut } from "firebase/auth";
+import { onAuthStateChanged } from "firebase/auth";
 import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
+import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
 import { getEffectiveRole } from "../utils/userRole";
 import { maskCustomerName } from "../utils/maskCustomerName";
@@ -46,12 +47,6 @@ const getComment = (review) =>
   review.review ||
   review.message ||
   "No comment provided.";
-
-const getStatusClass = (status) =>
-  String(status || "Pending")
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, "-");
 
 const ReviewStatIcon = ({ name }) => {
   const icons = {
@@ -127,6 +122,8 @@ function AdminReviews() {
   const [refreshPulseActive, setRefreshPulseActive] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [updatingReviewIds, setUpdatingReviewIds] = useState(() => new Set());
+  const [reviewUpdateErrors, setReviewUpdateErrors] = useState({});
 
   const [searchTerm, setSearchTerm] = useState("");
   const refreshPulseTimeoutRef = useRef(null);
@@ -167,23 +164,22 @@ function AdminReviews() {
           return secondDate - firstDate;
         });
 
-      const publicReviewIds = new Set(
-        publicSnapshot.docs.map((reviewDoc) => reviewDoc.id),
+      const publicReviewsById = new Map(
+        publicSnapshot.docs.map((reviewDoc) => [
+          reviewDoc.id,
+          reviewDoc.data(),
+        ]),
       );
       const reviewsToRestore = reviewList.flatMap((review) => {
+        const existingPublicReview = publicReviewsById.get(review.id);
+        const isHidden =
+          review.isHidden === true || existingPublicReview?.isHidden === true;
+        if (isHidden || existingPublicReview) return [];
+
         const publicReview = toPublicReview(review);
         if (!publicReview) return [];
 
-        const needsApproval = review.status !== "Approved";
-        const needsPublicRecord = !publicReviewIds.has(review.id);
-        if (!needsApproval && !needsPublicRecord) return [];
-
-        return [{
-          review,
-          publicReview,
-          needsApproval,
-          needsPublicRecord,
-        }];
+        return [{ review, publicReview }];
       });
 
       for (
@@ -197,43 +193,31 @@ function AdminReviews() {
           start + REVIEW_RESTORE_BATCH_SIZE,
         );
 
-        for (const {
-          review,
-          publicReview,
-          needsApproval,
-          needsPublicRecord,
-        } of reviewBatch) {
-          if (needsApproval) {
-            batch.update(doc(db, "reviews", review.id), {
-              status: "Approved",
-              moderatedAt: serverTimestamp(),
-              moderatedBy: currentUser.uid,
-            });
-          }
-          if (needsPublicRecord) {
-            batch.set(doc(db, "publicReviews", review.id), publicReview);
-          }
+        for (const { review, publicReview } of reviewBatch) {
+          batch.set(doc(db, "publicReviews", review.id), publicReview);
         }
 
         await batch.commit();
       }
 
-      const restoredIds = new Set(
+      const restoredPublicIds = new Set(
         reviewsToRestore.map(({ review }) => review.id),
       );
-      setReviews(reviewList.map((review) => (
-        {
+      setReviews(reviewList.map((review) => {
+        const publicReview = publicReviewsById.get(review.id);
+        return {
           ...review,
-          isPublic: publicReviewIds.has(review.id)
-            || restoredIds.has(review.id),
-          ...(restoredIds.has(review.id) ? { status: "Approved" } : {}),
-        }
-      )));
+          isHidden:
+            review.isHidden === true || publicReview?.isHidden === true,
+          isPublic: publicReviewsById.has(review.id)
+            || restoredPublicIds.has(review.id),
+        };
+      }));
       if (reviewsToRestore.length > 0) {
         setNotice(
-          `${reviewsToRestore.length} previously unpublished ${
+          `${reviewsToRestore.length} missing public ${
             reviewsToRestore.length === 1 ? "review was" : "reviews were"
-          } restored and published.`,
+          } restored.`,
         );
       }
       return reviewsToRestore.length;
@@ -331,7 +315,8 @@ function AdminReviews() {
   }, [reviews, searchTerm]);
 
   const statistics = useMemo(() => {
-    const totalRating = reviews.reduce(
+    const visibleReviews = reviews.filter((review) => review.isHidden !== true);
+    const totalRating = visibleReviews.reduce(
       (sum, review) => sum + getRating(review),
       0
     );
@@ -339,8 +324,8 @@ function AdminReviews() {
     return {
       total: reviews.length,
       average:
-        reviews.length > 0
-          ? (totalRating / reviews.length).toFixed(1)
+        visibleReviews.length > 0
+          ? (totalRating / visibleReviews.length).toFixed(1)
           : "0.0",
     };
   }, [reviews]);
@@ -364,6 +349,69 @@ function AdminReviews() {
     }
   };
 
+  const handleToggleReviewVisibility = async (review) => {
+    const isHidden = review.isHidden === true;
+    const nextIsHidden = !isHidden;
+    const publicReview = review.isPublic ? null : toPublicReview(review);
+
+    if (!nextIsHidden && !review.isPublic && !publicReview) {
+      setReviewUpdateErrors((currentErrors) => ({
+        ...currentErrors,
+        [review.id]: "This review cannot be shown publicly because its content is incomplete or invalid.",
+      }));
+      return;
+    }
+
+    setUpdatingReviewIds((currentIds) => new Set(currentIds).add(review.id));
+    setReviewUpdateErrors((currentErrors) => {
+      const nextErrors = { ...currentErrors };
+      delete nextErrors[review.id];
+      return nextErrors;
+    });
+
+    try {
+      const batch = writeBatch(db);
+      const updatedAt = serverTimestamp();
+      const visibilityUpdate = {
+        isHidden: nextIsHidden,
+        updatedAt,
+      };
+
+      batch.update(doc(db, "reviews", review.id), visibilityUpdate);
+      if (review.isPublic) {
+        batch.update(
+          doc(db, "publicReviews", review.id),
+          visibilityUpdate,
+        );
+      } else if (!nextIsHidden) {
+        batch.set(doc(db, "publicReviews", review.id), publicReview);
+      }
+
+      await batch.commit();
+      setReviews((currentReviews) => currentReviews.map((currentReview) =>
+        currentReview.id === review.id
+          ? {
+              ...currentReview,
+              isHidden: nextIsHidden,
+              isPublic: currentReview.isPublic || !nextIsHidden,
+            }
+          : currentReview
+      ));
+    } catch (updateError) {
+      console.error("Unable to update review visibility:", updateError);
+      setReviewUpdateErrors((currentErrors) => ({
+        ...currentErrors,
+        [review.id]: "Could not update this review's visibility. Please try again.",
+      }));
+    } finally {
+      setUpdatingReviewIds((currentIds) => {
+        const nextIds = new Set(currentIds);
+        nextIds.delete(review.id);
+        return nextIds;
+      });
+    }
+  };
+
   const profileRoleLabel = userRole === "admin"
     ? "Admin"
     : userRole === "staff"
@@ -377,7 +425,7 @@ function AdminReviews() {
 
     try {
       setLoggingOut(true);
-      await signOut(auth);
+      await logout();
       navigate("/login");
     } catch (logoutError) {
       console.error("Logout error:", logoutError);
@@ -637,10 +685,14 @@ function AdminReviews() {
                   review.email ||
                   "No email";
 
-                const currentStatus = review.status || "Pending";
+                const isHidden = review.isHidden === true;
+                const isPubliclyVisible = review.isPublic && !isHidden;
 
                 return (
-                  <article className="admin-review-card" key={review.id}>
+                  <article
+                    className={`admin-review-card${isHidden ? " is-hidden" : ""}`}
+                    key={review.id}
+                  >
                     <div className="admin-review-card-header">
                       <div className="customer-profile">
                         <ReviewCustomerAvatar
@@ -656,13 +708,15 @@ function AdminReviews() {
                       </div>
 
                       <div className="review-card-summary">
-                        <span
-                          className={`review-status status-${getStatusClass(
-                            currentStatus
-                          )}`}
-                        >
+                        <span className={`review-visibility-pill ${
+                          isHidden ? "is-hidden" : isPubliclyVisible ? "is-visible" : "is-unpublished"
+                        }`}>
                           <span className="status-dot" />
-                          {currentStatus}
+                          {isHidden
+                            ? "Hidden from customers"
+                            : isPubliclyVisible
+                              ? "Shown publicly"
+                              : "Not currently public"}
                         </span>
                         <div className="review-rating">
                           <div className="rating-stars" aria-label={`${rating} out of 5 stars`}>
@@ -692,16 +746,25 @@ function AdminReviews() {
                         <span className="review-label">REVIEW ID</span>
                         <strong>#{review.id.slice(0, 8).toUpperCase()}</strong>
                       </span>
-                      <span>
-                        <span className="review-label">PUBLICATION</span>
-                        <strong>
-                          {review.isPublic
-                            ? "Shown publicly"
-                            : "Not currently public"}
-                        </strong>
-                      </span>
                     </div>
-
+                    <div className="admin-review-moderation">
+                      <button
+                        type="button"
+                        className="admin-review-visibility-button"
+                        disabled={updatingReviewIds.has(review.id)}
+                        aria-busy={updatingReviewIds.has(review.id)}
+                        onClick={() => handleToggleReviewVisibility(review)}
+                      >
+                        {updatingReviewIds.has(review.id)
+                          ? "Updating..."
+                          : isHidden ? "Show Review" : "Hide Review"}
+                      </button>
+                      {reviewUpdateErrors[review.id] && (
+                        <p className="admin-review-update-error" role="alert">
+                          {reviewUpdateErrors[review.id]}
+                        </p>
+                      )}
+                    </div>
                   </article>
                 );
               })}

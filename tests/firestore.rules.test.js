@@ -377,6 +377,27 @@ beforeEach(async () => {
         role: "staff",
         email: "staff@example.test",
       }),
+      setDoc(doc(db, "users/rider-1"), {
+        role: "rider",
+        Name: "Casey Rider",
+        email: "rider@example.test",
+        isAvailable: false,
+        updatedAt: Timestamp.fromMillis(1000),
+      }),
+      setDoc(doc(db, "users/rider-2"), {
+        role: "rider",
+        Name: "Taylor Rider",
+        email: "rider2@example.test",
+        isAvailable: false,
+        updatedAt: Timestamp.fromMillis(1000),
+      }),
+      setDoc(doc(db, "users/rider-3"), {
+        role: "rider",
+        Name: "Jordan Rider",
+        email: "rider3@example.test",
+        isAvailable: false,
+        updatedAt: Timestamp.fromMillis(1000),
+      }),
       setDoc(doc(db, "menuItems/coffee"), { name: "Coffee", price: 4 }),
       setDoc(doc(db, "orders/order-1"), {
         customerId: "customer-1",
@@ -467,6 +488,247 @@ describe("user access", () => {
     await assertSucceeds(getDoc(doc(db, "users/customer-1")));
     await assertSucceeds(getDocs(collection(db, "users")));
     await assertSucceeds(getDocs(collection(db, "orders")));
+  });
+
+  it("allows riders to update only availability and updatedAt", async () => {
+    const db = testEnv.authenticatedContext("rider-1").firestore();
+    const riderRef = doc(db, "users/rider-1");
+
+    await assertSucceeds(getDoc(riderRef));
+    await assertSucceeds(
+      updateDoc(riderRef, {
+        isAvailable: true,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(updateDoc(riderRef, { role: "staff" }));
+    await assertFails(updateDoc(riderRef, { Name: "Changed name" }));
+    await assertFails(updateDoc(riderRef, { email: "changed@example.test" }));
+  });
+
+  it("allows staff and admins to read rider profiles", async () => {
+    const staffDb = testEnv.authenticatedContext("staff-1").firestore();
+    const adminDb = testEnv.authenticatedContext("admin-1").firestore();
+    const riderProfiles = query(
+      collection(staffDb, "users"),
+      where("role", "==", "rider"),
+    );
+
+    await assertSucceeds(getDoc(doc(staffDb, "users/rider-1")));
+    assert.equal((await assertSucceeds(getDocs(riderProfiles))).size, 3);
+    await assertSucceeds(getDoc(doc(adminDb, "users/rider-1")));
+  });
+});
+
+describe("rider delivery access", () => {
+  const riderOrder = {
+    customerId: "customer-1",
+    orderType: "delivery",
+    assignedRiderId: "rider-1",
+    status: "Ready",
+    items: [{ id: "coffee", quantity: 1, price: 4 }],
+    total: 4,
+    updatedAt: Timestamp.fromMillis(1000),
+  };
+
+  it("allows assigned riders to progress delivery status and notify the customer", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "orders/rider-order"), riderOrder);
+    });
+
+    const riderDb = testEnv.authenticatedContext("rider-1").firestore();
+    const riderOrderRef = doc(riderDb, "orders/rider-order");
+    await assertSucceeds(getDoc(riderOrderRef));
+    const batch = writeBatch(riderDb);
+    batch.update(riderOrderRef, {
+      status: "Out for Delivery",
+      pickedUpAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(
+      doc(riderDb, "notifications/rider-order-out-for-delivery"),
+      makeNotification("customer-1", {
+        itemId: "rider-order",
+        title: "Order out for delivery",
+        message: "Your order is on its way.",
+      }),
+    );
+
+    await assertSucceeds(batch.commit());
+
+    const noteOnlyBatch = writeBatch(riderDb);
+    noteOnlyBatch.update(riderOrderRef, {
+      deliveryNotes: "Customer requested the side entrance.",
+      updatedAt: serverTimestamp(),
+    });
+    noteOnlyBatch.set(
+      doc(riderDb, "notifications/rider-order-note-update"),
+      makeNotification("customer-1", {
+        itemId: "rider-order",
+        title: "Order update",
+        message: "There is a delivery update.",
+      }),
+    );
+    await assertFails(noteOnlyBatch.commit());
+
+    const completionBatch = writeBatch(riderDb);
+    completionBatch.update(riderOrderRef, {
+      status: "Completed",
+      deliveredAt: serverTimestamp(),
+      deliveryNotes: "Handed to customer.",
+      updatedAt: serverTimestamp(),
+    });
+    completionBatch.set(
+      doc(riderDb, "notifications/rider-order-delivered"),
+      makeNotification("customer-1", {
+        itemId: "rider-order",
+        title: "Order delivered",
+        message: "Your delivery has been completed.",
+      }),
+    );
+    await assertSucceeds(completionBatch.commit());
+    await assertFails(updateDoc(riderOrderRef, { total: 100 }));
+    await assertFails(
+      updateDoc(riderOrderRef, { assignedRiderId: "rider-2" }),
+    );
+  });
+
+  it("denies riders access to unassigned orders and unrelated notifications", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "orders/rider-order"), riderOrder);
+      await setDoc(doc(context.firestore(), "orders/rider-own-order"), {
+        customerId: "rider-1",
+        orderType: "delivery",
+        status: "Completed",
+      });
+    });
+
+    const riderDb = testEnv.authenticatedContext("rider-1").firestore();
+
+    await assertFails(
+      getDoc(doc(riderDb, "orders/order-1")),
+    );
+    await assertFails(
+      getDoc(doc(riderDb, "orders/rider-own-order")),
+    );
+    await assertFails(
+      setDoc(
+        doc(riderDb, "notifications/unrelated"),
+        makeNotification("customer-1"),
+      ),
+    );
+  });
+});
+
+describe("staff and admin rider assignment", () => {
+  const deliveryOrder = {
+    customerId: "customer-1",
+    orderType: "delivery",
+    status: "Pending",
+    paymentMethod: "qr",
+    paymentStatus: "pending_verification",
+    paymentReference: "1234567890123",
+    paymentProofUrl: "https://example.test/receipt.png",
+    items: [{ id: "coffee", quantity: 1, price: 4 }],
+    total: 4,
+  };
+
+  it("assigns and reassigns only on-duty riders and preserves GCash fields", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await Promise.all([
+        setDoc(doc(db, "users/rider-1"), {
+          role: "rider",
+          Name: "Casey Rider",
+          isAvailable: true,
+        }, { merge: true }),
+        setDoc(doc(db, "users/rider-2"), {
+          role: "rider",
+          Name: "Taylor Rider",
+          isAvailable: true,
+        }, { merge: true }),
+        setDoc(doc(db, "orders/dispatch-order"), deliveryOrder),
+        setDoc(doc(db, "orders/picked-up-order"), {
+          ...deliveryOrder,
+          status: "Out for Delivery",
+          assignedRiderId: "rider-1",
+          assignedRiderName: "Casey Rider",
+          pickedUpAt: Timestamp.fromMillis(2000),
+        }),
+      ]);
+    });
+
+    const staffDb = testEnv.authenticatedContext("staff-1").firestore();
+    const assignBatch = writeBatch(staffDb);
+    assignBatch.update(doc(staffDb, "orders/dispatch-order"), {
+      assignedRiderId: "rider-1",
+      assignedRiderName: "Casey Rider",
+      assignedAt: serverTimestamp(),
+      status: "Ready for Delivery",
+    });
+    assignBatch.set(
+      doc(staffDb, "notifications/rider-assignment-alert"),
+      makeNotification("rider-1", {
+        itemId: "dispatch-order",
+        title: "New delivery assigned",
+        message: "Order dispatch-order has been assigned to you.",
+      }),
+    );
+    assignBatch.set(
+      doc(staffDb, "notifications/customer-assignment-alert"),
+      makeNotification("customer-1", {
+        itemId: "dispatch-order",
+        title: "Delivery rider assigned",
+        message: "Casey Rider has been assigned to deliver your order.",
+      }),
+    );
+    await assertSucceeds(assignBatch.commit());
+
+    const assignedOrder = await assertSucceeds(
+      getDoc(doc(staffDb, "orders/dispatch-order")),
+    );
+    assert.equal(assignedOrder.data().status, "Ready for Delivery");
+    assert.equal(assignedOrder.data().paymentStatus, "pending_verification");
+    assert.equal(assignedOrder.data().paymentReference, "1234567890123");
+
+    const adminDb = testEnv.authenticatedContext("admin-1").firestore();
+    const reassignBatch = writeBatch(adminDb);
+    reassignBatch.update(doc(adminDb, "orders/dispatch-order"), {
+      assignedRiderId: "rider-2",
+      assignedRiderName: "Taylor Rider",
+      assignedAt: serverTimestamp(),
+    });
+    reassignBatch.set(
+      doc(adminDb, "notifications/rider-reassignment-alert"),
+      makeNotification("rider-2", {
+        itemId: "dispatch-order",
+        title: "New delivery assigned",
+        message: "Order dispatch-order has been assigned to you.",
+      }),
+    );
+    reassignBatch.set(
+      doc(adminDb, "notifications/customer-reassignment-alert"),
+      makeNotification("customer-1", {
+        itemId: "dispatch-order",
+        title: "Delivery rider assigned",
+        message: "Taylor Rider has been assigned to deliver your order.",
+      }),
+    );
+    await assertSucceeds(reassignBatch.commit());
+    await assertFails(
+      updateDoc(doc(adminDb, "orders/picked-up-order"), {
+        assignedRiderId: "rider-2",
+        assignedRiderName: "Taylor Rider",
+        assignedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, "orders/dispatch-order"), {
+        assignedRiderId: "rider-3",
+        assignedRiderName: "Jordan Rider",
+        assignedAt: serverTimestamp(),
+      }),
+    );
   });
 });
 
@@ -2236,7 +2498,6 @@ describe("review access", () => {
     await assertSucceeds(
       setDoc(doc(db, "reviews/review-1"), {
         customerId: "customer-1",
-        status: "Pending",
         rating: 5,
         comment: "Great coffee",
       }),
@@ -2244,20 +2505,18 @@ describe("review access", () => {
     await assertFails(
       setDoc(doc(db, "reviews/review-2"), {
         customerId: "customer-2",
-        status: "Pending",
         rating: 5,
         comment: "Great coffee",
       }),
     );
   });
 
-  it("prevents hiding or deleting reviews while allowing publication status updates", async () => {
+  it("allows Admin visibility updates but denies customer and content updates", async () => {
     await testEnv.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       await Promise.all([
         setDoc(doc(db, "reviews/review-1"), {
           customerId: "customer-1",
-          status: "Pending",
           rating: 5,
           comment: "Great coffee",
         }),
@@ -2269,30 +2528,50 @@ describe("review access", () => {
 
     await assertFails(
       updateDoc(doc(customerDb, "reviews/review-1"), {
-        status: "Hidden",
-        moderatedAt: serverTimestamp(),
-        moderatedBy: "customer-1",
+        isHidden: true,
+        updatedAt: serverTimestamp(),
       }),
     );
     await assertFails(
-      updateDoc(doc(adminDb, "reviews/review-1"), {
-        status: "Hidden",
-        moderatedAt: serverTimestamp(),
-        moderatedBy: "admin-1",
+      updateDoc(doc(customerDb, "publicReviews/review-1"), {
+        isHidden: true,
+        updatedAt: serverTimestamp(),
       }),
     );
     await assertSucceeds(
       updateDoc(doc(adminDb, "reviews/review-1"), {
-        status: "Approved",
-        moderatedAt: serverTimestamp(),
-        moderatedBy: "admin-1",
+        isHidden: true,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(adminDb, "reviews/review-1"), {
+        isHidden: false,
+        updatedAt: serverTimestamp(),
       }),
     );
     await assertFails(
-      updateDoc(doc(adminDb, "reviews/review-1"), { comment: "Changed" }),
+      updateDoc(doc(adminDb, "publicReviews/review-1"), {
+        isHidden: true,
+        updatedAt: serverTimestamp(),
+        comment: "Changed",
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, "reviews/review-1"), {
+        status: "Approved",
+        updatedAt: serverTimestamp(),
+      }),
     );
     await assertFails(deleteDoc(doc(adminDb, "reviews/review-1")));
     await assertFails(deleteDoc(doc(adminDb, "publicReviews/review-1")));
+    const updatedReview = await assertSucceeds(
+      getDoc(doc(adminDb, "reviews/review-1")),
+    );
+    assert.equal(
+      updatedReview.data().isHidden,
+      false,
+    );
   });
 
   it("allows anonymous reads of valid public reviews", async () => {
@@ -2369,7 +2648,6 @@ describe("review access", () => {
       photoURL: "",
       rating: 5,
       comment: "Great coffee",
-      status: "Approved",
       createdAt: Timestamp.now(),
     });
     batch.set(
@@ -2412,12 +2690,29 @@ describe("review access", () => {
     );
   });
 
-  it("allows admins to create and update public reviews but not delete them", async () => {
+  it("allows Admin public review creation and visibility-only updates", async () => {
     const db = testEnv.authenticatedContext("admin-1").firestore();
     const reviewRef = doc(db, "publicReviews/admin-review");
 
     await assertSucceeds(setDoc(reviewRef, makePublicReview()));
-    await assertSucceeds(updateDoc(reviewRef, makePublicReview({ rating: 4 })));
+    await assertSucceeds(
+      updateDoc(reviewRef, {
+        isHidden: true,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(reviewRef, {
+        isHidden: false,
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      updateDoc(reviewRef, {
+        rating: 4,
+        updatedAt: serverTimestamp(),
+      }),
+    );
     await assertFails(deleteDoc(reviewRef));
   });
 

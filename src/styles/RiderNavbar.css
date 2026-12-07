@@ -1,0 +1,139 @@
+.rider-navbar {
+  position: sticky;
+  z-index: 200;
+  top: 0;
+  width: 100%;
+  border-bottom: 1px solid var(--color-border);
+  background: rgb(255 255 255 / 94%);
+  box-shadow: 0 4px 18px rgb(35 53 39 / 6%);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.rider-navbar-content {
+  display: flex;
+  width: min(100% - 32px, 1200px);
+  min-height: 64px;
+  align-items: center;
+  gap: 16px;
+  margin-inline: auto;
+}
+
+.rider-navbar-brand {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  color: #1b3b2b;
+}
+
+.rider-navbar-monogram {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 11px;
+  background: var(--color-primary);
+  color: var(--color-white);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.rider-navbar-brand-copy {
+  display: grid;
+  line-height: 1.15;
+}
+
+.rider-navbar-brand-copy strong {
+  font-size: 0.93rem;
+}
+
+.rider-navbar-brand-copy span {
+  color: var(--color-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rider-navbar-name {
+  overflow: hidden;
+  margin-left: auto;
+  color: #1b3b2b;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rider-navbar-logout {
+  min-height: 40px;
+  flex: 0 0 auto;
+  padding: 0 15px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-white);
+  color: #1b3b2b;
+  font-size: 0.85rem;
+  font-weight: 700;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.rider-navbar-logout:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: #f1f7f2;
+}
+
+.rider-navbar-logout:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.rider-navbar-error {
+  width: min(100% - 32px, 1200px);
+  margin: -4px auto 10px;
+  color: #a4262c;
+  font-size: 0.82rem;
+}
+
+.rider-navbar-logout:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
+@media (max-width: 420px) {
+  .rider-navbar-content {
+    width: calc(100% - 24px);
+    gap: 10px;
+  }
+
+  .rider-navbar-brand {
+    gap: 7px;
+  }
+
+  .rider-navbar-monogram {
+    width: 32px;
+    height: 32px;
+  }
+
+  .rider-navbar-brand-copy strong {
+    font-size: 0.82rem;
+  }
+
+  .rider-navbar-name {
+    font-size: 0.8rem;
+  }
+
+  .rider-navbar-logout {
+    min-height: 38px;
+    padding-inline: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rider-navbar-logout {
+    transition: none;
+  }
+}

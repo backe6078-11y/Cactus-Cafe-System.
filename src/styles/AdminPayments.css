@@ -156,6 +156,13 @@
   opacity: 0.65;
 }
 
+.payments-logout-error {
+  margin: 0;
+  color: #9c4538;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .payments-main {
   min-height: 100vh;
   margin-left: 256px;

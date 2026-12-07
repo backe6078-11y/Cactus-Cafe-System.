@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   collection,
   getDocs,
@@ -6,13 +6,15 @@ import {
   where,
   writeBatch,
 } from "firebase/firestore";
+import { onAuthStateChanged } from "firebase/auth";
 import { auth, db } from "../services/firebase";
 import {
   getReservationDateString,
 } from "../services/orderingStatus";
+import { registerMobileRefreshHandler } from "../utils/mobileRefresh";
 import { getManilaDateString } from "../utils/manilaDay.js";
 import { useAuth } from "../context/Authcontext";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import "../styles/MyReservations.css";
 
 const RESERVATION_STATUS_FILTERS = [
@@ -55,13 +57,12 @@ const getReservationDateState = (dateValue) => {
 
 function MyReservations() {
   const navigate = useNavigate();
-  const { user, role } = useAuth();
+  const { user, role, loading: authLoading } = useAuth();
 
   const [reservations, setReservations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [retryCount, setRetryCount] = useState(0);
 
   const reservationCounts = {
     total: reservations.length,
@@ -81,51 +82,60 @@ function MyReservations() {
             getReservationStatus(reservation) === statusFilter
         );
 
-  useEffect(() => {
-    const fetchReservations = async () => {
-      setLoading(true);
+  const fetchReservations = useCallback(async (currentUserId) => {
+    if (!currentUserId) return;
+
+    try {
+      const reservationsQuery = query(
+        collection(db, "reservations"),
+        where("userId", "==", currentUserId)
+      );
+
+      const snapshot = await getDocs(reservationsQuery);
+
+      const reservationList = snapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      }));
+
+      reservationList.sort((a, b) => {
+        const dateA = a.createdAt?.toDate?.() || new Date(0);
+        const dateB = b.createdAt?.toDate?.() || new Date(0);
+
+        return dateB - dateA;
+      });
+
+      setReservations(reservationList);
       setError("");
+    } catch (err) {
+      console.error("Error loading reservations:", err);
+      setError("Unable to load your reservations.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-      const currentUser = auth.currentUser;
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (!currentUser) return;
+      void fetchReservations(currentUser.uid);
+    });
 
-      if (!currentUser) {
-        setLoading(false);
-        navigate("/login");
-        return;
-      }
+    return unsubscribe;
+  }, [fetchReservations]);
 
-      try {
-        const reservationsQuery = query(
-          collection(db, "reservations"),
-          where("userId", "==", currentUser.uid)
-        );
+  useEffect(
+    () => registerMobileRefreshHandler(
+      () => fetchReservations(auth.currentUser?.uid || user?.uid),
+    ),
+    [fetchReservations, user?.uid],
+  );
 
-        const snapshot = await getDocs(reservationsQuery);
-
-        const reservationList = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
-
-        // Newest reservations first
-        reservationList.sort((a, b) => {
-          const dateA = a.createdAt?.toDate?.() || new Date(0);
-          const dateB = b.createdAt?.toDate?.() || new Date(0);
-
-          return dateB - dateA;
-        });
-
-        setReservations(reservationList);
-      } catch (err) {
-        console.error("Error loading reservations:", err);
-        setError("Unable to load your reservations.");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchReservations();
-  }, [navigate, retryCount]);
+  const handleRetry = () => {
+    setError("");
+    setLoading(reservations.length === 0);
+    void fetchReservations(auth.currentUser?.uid || user?.uid);
+  };
 
   useEffect(() => {
     const userId = user?.uid;
@@ -167,7 +177,11 @@ function MyReservations() {
     };
   }, [role, user?.uid]);
 
-  if (loading) {
+  if (!authLoading && !auth.currentUser?.uid && !user?.uid) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (loading && reservations.length === 0) {
     return (
       <main className="my-reservations-page">
         <section
@@ -299,7 +313,7 @@ function MyReservations() {
             <button
               type="button"
               className="reservations-retry-button"
-              onClick={() => setRetryCount((count) => count + 1)}
+              onClick={handleRetry}
             >
               Try Again
             </button>

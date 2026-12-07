@@ -1,10 +1,81 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/Authcontext";
 import "../styles/SiteFooter.css";
 
+function FooterLinkGroup({
+  id,
+  title,
+  isMobile,
+  expandedGroup,
+  onToggle,
+  children,
+}) {
+  const isExpanded = !isMobile || expandedGroup === id;
+  const panelId = `footer-${id}-links`;
+
+  return (
+    <section
+      className={`footer-link-group${isMobile && isExpanded ? " is-expanded" : ""}`}
+      aria-label={`${title} links`}
+    >
+      <h2 className="footer-link-group-heading">{title}</h2>
+      <button
+        type="button"
+        className="footer-group-toggle"
+        aria-expanded={isExpanded}
+        aria-controls={panelId}
+        onClick={() => onToggle(id)}
+      >
+        <span>{title}</span>
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <div
+        id={panelId}
+        className="footer-link-panel"
+        aria-hidden={!isExpanded}
+        inert={isMobile && !isExpanded}
+      >
+        <div className="footer-link-panel-inner">{children}</div>
+      </div>
+    </section>
+  );
+}
+
 function SiteFooter() {
   const { user } = useAuth();
   const homePath = user ? "/customer" : "/";
+  const [isMobile, setIsMobile] = useState(
+    () => window.matchMedia("(max-width: 767px)").matches
+  );
+  const [expandedGroup, setExpandedGroup] = useState(null);
+
+  useEffect(() => {
+    const mobileQuery = window.matchMedia("(max-width: 767px)");
+    const updateMobileState = () => setIsMobile(mobileQuery.matches);
+
+    updateMobileState();
+    mobileQuery.addEventListener("change", updateMobileState);
+
+    return () =>
+      mobileQuery.removeEventListener("change", updateMobileState);
+  }, []);
+
+  const toggleGroup = (groupId) => {
+    setExpandedGroup((currentGroup) =>
+      currentGroup === groupId ? null : groupId
+    );
+  };
 
   return (
     <footer className="home-footer">
@@ -24,8 +95,13 @@ function SiteFooter() {
         </div>
 
         <nav className="footer-navigation" aria-label="Footer navigation">
-          <section className="footer-link-group" aria-labelledby="footer-shop">
-            <h2 id="footer-shop">Shop</h2>
+          <FooterLinkGroup
+            id="shop"
+            title="Shop"
+            isMobile={isMobile}
+            expandedGroup={expandedGroup}
+            onToggle={toggleGroup}
+          >
             <ul>
               <li>
                 <Link to="/menu">All Products</Link>
@@ -46,10 +122,15 @@ function SiteFooter() {
                 </span>
               </li>
             </ul>
-          </section>
+          </FooterLinkGroup>
 
-          <section className="footer-link-group" aria-labelledby="footer-help">
-            <h2 id="footer-help">Help</h2>
+          <FooterLinkGroup
+            id="help"
+            title="Help"
+            isMobile={isMobile}
+            expandedGroup={expandedGroup}
+            onToggle={toggleGroup}
+          >
             <ul>
               <li>
                 <Link to="/my-orders">Track Order</Link>
@@ -70,10 +151,15 @@ function SiteFooter() {
                 </span>
               </li>
             </ul>
-          </section>
+          </FooterLinkGroup>
 
-          <section className="footer-link-group" aria-labelledby="footer-about">
-            <h2 id="footer-about">About</h2>
+          <FooterLinkGroup
+            id="about"
+            title="About"
+            isMobile={isMobile}
+            expandedGroup={expandedGroup}
+            onToggle={toggleGroup}
+          >
             <ul>
               <li>
                 <Link to="/about">Our Story</Link>
@@ -83,15 +169,19 @@ function SiteFooter() {
                   Careers
                 </span>
               </li>
-              <li>
-                <Link to="/terms">Terms &amp; Conditions</Link>
-              </li>
-              <li>
-                <Link to="/privacy">Privacy Policy</Link>
-              </li>
             </ul>
-          </section>
+          </FooterLinkGroup>
         </nav>
+
+        <div className="footer-bottom">
+          <nav className="footer-legal" aria-label="Legal information">
+            <Link to="/terms">Terms &amp; Conditions</Link>
+            <Link to="/privacy">Privacy Policy</Link>
+          </nav>
+          <p className="footer-copyright">
+            © {new Date().getFullYear()} Cactus Café. All rights reserved.
+          </p>
+        </div>
       </div>
     </footer>
   );
