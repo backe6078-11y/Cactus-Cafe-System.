@@ -762,6 +762,47 @@
   margin-bottom: 28px;
 }
 
+.menu-page .menu-toolbar-controls {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 12px;
+}
+
+.menu-page .menu-view-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.menu-page .menu-view-tab {
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid var(--menu-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--menu-green);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background 160ms ease-out,
+    color 160ms ease-out,
+    border-color 160ms ease-out;
+}
+
+.menu-page .menu-view-tab:hover {
+  border-color: var(--menu-green);
+  background: var(--menu-surface-deep);
+}
+
+.menu-page .menu-view-tab.active {
+  border-color: var(--menu-green);
+  background: var(--menu-green);
+  color: var(--menu-surface);
+}
+
 .menu-page .category-tabs {
   display: flex;
   flex: 1 1 auto;
@@ -1049,6 +1090,37 @@
   font-size: 11px;
   font-weight: 700;
   line-height: 1.2;
+}
+
+.menu-page .product-card-badges {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.menu-page .product-section .best-seller-badge {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid rgba(27, 69, 50, 0.14);
+  border-radius: 999px;
+  background: #e7f1e8;
+  color: var(--menu-green);
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.2;
+}
+
+.menu-page .menu-best-seller-note {
+  margin: 0 0 18px;
+  padding: 11px 14px;
+  border-left: 3px solid var(--menu-green);
+  border-radius: 4px 9px 9px 4px;
+  background: var(--menu-surface-deep);
+  color: var(--menu-muted);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .menu-page .product-section .menu-card h3 {
@@ -1413,6 +1485,7 @@
 /* ---------- Shared focus ---------- */
 
 .menu-page .category-tab:focus-visible,
+.menu-page .menu-view-tab:focus-visible,
 .menu-page .add-to-cart-button:focus-visible,
 .menu-page .checkout-button:focus-visible,
 .menu-page .cart-controls button:focus-visible,
@@ -1449,6 +1522,10 @@
     width: 100%;
     min-width: 0;
     flex-basis: auto;
+  }
+
+  .menu-page .menu-toolbar-controls {
+    width: 100%;
   }
 
   .menu-page .featured-grid {
@@ -1616,6 +1693,19 @@
     overscroll-behavior-inline: contain;
   }
 
+  .menu-page .menu-view-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 3px 3px 6px;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-inline: contain;
+  }
+
+  .menu-page .menu-view-tab {
+    flex: 0 0 auto;
+  }
+
   .menu-page .menu-search {
     width: 100%;
   }
@@ -1749,6 +1839,7 @@
   .menu-page .product-section .product-image,
   .menu-page .product-section .product-media.is-loading,
   .menu-page .category-tab,
+  .menu-page .menu-view-tab,
   .menu-page .add-to-cart-button,
   .menu-page .add-to-cart-button.is-added,
   .menu-page .product-section .menu-favorite-toggle,
@@ -1980,6 +2071,21 @@
   }
 
   .menu-page .category-tab {
+    flex: 0 0 auto;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+
+  .menu-page .menu-view-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 4px 12px 8px;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-inline: contain;
+  }
+
+  .menu-page .menu-view-tab {
     flex: 0 0 auto;
     min-height: 44px;
     white-space: nowrap;

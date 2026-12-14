@@ -146,6 +146,8 @@ function EmailOtpVerification({
   };
 
   const handleClose = async () => {
+    if (isVerifying) return;
+
     setCode("");
     setErrorMessage("");
     setInfoMessage("");
@@ -179,6 +181,7 @@ function EmailOtpVerification({
           <button
             aria-label="Close email verification"
             className="email-otp-close"
+            disabled={isVerifying}
             onClick={handleClose}
             type="button"
           >
@@ -236,6 +239,7 @@ function EmailOtpVerification({
               placeholder="000000"
               value={code}
               aria-describedby="email-otp-tip"
+              disabled={isVerifying}
               required
             />
             <p className="email-otp-sr-only" id="email-otp-tip">
@@ -248,13 +252,23 @@ function EmailOtpVerification({
             >
               {isVerifying ? "Verifying..." : "Verify Code"}
             </button>
+            {isVerifying && (
+              <p
+                className="email-otp-verifying"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="email-otp-spinner" aria-hidden="true" />
+                Verifying code...
+              </p>
+            )}
           </form>
 
           <div className="email-otp-resend-row">
             <span>Didn’t receive the email?</span>
             <button
               className="email-otp-resend"
-              disabled={isSending || cooldownSeconds > 0}
+              disabled={isSending || isVerifying || cooldownSeconds > 0}
               onClick={sendCode}
               type="button"
             >

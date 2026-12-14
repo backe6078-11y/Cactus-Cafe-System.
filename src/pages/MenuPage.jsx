@@ -16,11 +16,12 @@ import {
   serverTimestamp,
   setDoc,
 } from "firebase/firestore";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { useAuth } from "../context/Authcontext";
 import { useCart } from "../context/CartContext";
 import { auth, db } from "../services/firebase";
+import { fetchMenuItemOrderCounts } from "../services/menuPopularityService";
 import "../styles/MenuPage.css";
 
 const formatPrice = (price) =>
@@ -112,6 +113,7 @@ function ProductCard({
   onToggleFavorite,
   imagePriority = false,
   featured = false,
+  isBestSeller = false,
 }) {
   const [failedImageUrl, setFailedImageUrl] = useState("");
   const [loadedImageUrl, setLoadedImageUrl] = useState("");
@@ -174,11 +176,16 @@ function ProductCard({
             {item.category || "Cafe favorite"}
           </p>
 
-          {(item.featured || item.popular) && (
-            <span className="popular-badge">
-              {item.featured ? "Featured" : "Popular"}
-            </span>
-          )}
+          <div className="product-card-badges">
+            {isBestSeller && (
+              <span className="best-seller-badge">Best Seller</span>
+            )}
+            {(item.featured || item.popular) && (
+              <span className="popular-badge">
+                {item.featured ? "Featured" : "Popular"}
+              </span>
+            )}
+          </div>
         </div>
 
         <h3>{item.name}</h3>
@@ -652,9 +659,20 @@ function MenuPage() {
   const { addToCart } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isBestSellersView = searchParams.get("filter") === "best-sellers";
 
-  const [selectedCategory, setSelectedCategory] = useState("All");
+  const [categorySelection, setCategorySelection] = useState({
+    view: isBestSellersView,
+    category: "All",
+  });
+  const selectedCategory = categorySelection.view === isBestSellersView
+    ? categorySelection.category
+    : "All";
   const [searchTerm, setSearchTerm] = useState("");
+  const [bestSellerOrderCounts, setBestSellerOrderCounts] = useState({});
+  const [isLoadingSalesRanking, setIsLoadingSalesRanking] = useState(true);
+  const [salesRankingError, setSalesRankingError] = useState("");
   const deferredSelectedCategory = useDeferredValue(selectedCategory);
   const deferredSearchTerm = useDeferredValue(searchTerm);
 
@@ -781,6 +799,30 @@ function MenuPage() {
     };
   }, []);
 
+  useEffect(() => {
+    let isCurrent = true;
+
+    fetchMenuItemOrderCounts()
+      .then((counts) => {
+        if (isCurrent) setBestSellerOrderCounts(counts);
+      })
+      .catch((loadError) => {
+        console.error("Error loading menu sales ranking:", loadError);
+        if (isCurrent) {
+          setSalesRankingError(
+            "Sales rankings are temporarily unavailable; showing café favorites instead."
+          );
+        }
+      })
+      .finally(() => {
+        if (isCurrent) setIsLoadingSalesRanking(false);
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
+
   const retryMenuLoad = () => {
     loadMenuItems();
   };
@@ -819,19 +861,53 @@ function MenuPage() {
     ).values()];
   }, [menuItems]);
 
+  const bestSellerItems = useMemo(() => {
+    const availableItems = menuItems.filter(
+      (item) => item.available !== false
+    );
+    const fallbackOrder = new Map(
+      featuredCandidates.map((item, index) => [item.id, index])
+    );
+
+    return [...availableItems].sort((first, second) => {
+      const countDifference =
+        (bestSellerOrderCounts[second.id] || 0)
+        - (bestSellerOrderCounts[first.id] || 0);
+      if (countDifference !== 0) return countDifference;
+
+      const fallbackDifference =
+        (fallbackOrder.get(first.id) ?? 0)
+        - (fallbackOrder.get(second.id) ?? 0);
+      return fallbackDifference
+        || (first.name || "").localeCompare(second.name || "");
+    });
+  }, [bestSellerOrderCounts, featuredCandidates, menuItems]);
+  const bestSellerItemIds = useMemo(
+    () => new Set(
+      bestSellerItems
+        .filter((item) => (bestSellerOrderCounts[item.id] || 0) > 0)
+        .slice(0, 3)
+        .map((item) => item.id)
+    ),
+    [bestSellerItems, bestSellerOrderCounts]
+  );
+  const rankedBestSellerCount = bestSellerItemIds.size;
+
   const featuredItems = useMemo(
     () => featuredCandidates.slice(0, 4),
     [featuredCandidates]
   );
   const showFeatured =
+    !isBestSellersView &&
     featuredItems.length > 0 &&
     deferredSelectedCategory === "All" &&
     deferredSearchTerm.trim() === "";
 
   const visibleItems = useMemo(() => {
     const normalizedSearch = deferredSearchTerm.toLowerCase().trim();
+    const sourceItems = isBestSellersView ? bestSellerItems : menuItems;
 
-    return menuItems.filter((item) => {
+    return sourceItems.filter((item) => {
       const itemCategory = item.category?.toLowerCase() || "";
 
       const matchesCategory =
@@ -850,7 +926,13 @@ function MenuPage() {
 
       return matchesCategory && matchesSearch;
     });
-  }, [menuItems, deferredSelectedCategory, deferredSearchTerm]);
+  }, [
+    bestSellerItems,
+    deferredSelectedCategory,
+    deferredSearchTerm,
+    isBestSellersView,
+    menuItems,
+  ]);
 
   const featuredItemIds = new Set(featuredItems.map((item) => item.id));
   const catalogItems = showFeatured
@@ -921,24 +1003,56 @@ function MenuPage() {
         )}
 
         <section className="menu-toolbar" id="menu-catalog">
-          <div
-            className="category-tabs"
-            role="group"
-            aria-label="Filter by food category"
-          >
-            {categories.map((category) => (
+          <div className="menu-toolbar-controls">
+            <div className="menu-view-tabs" role="group" aria-label="Menu view">
               <button
                 type="button"
-                key={category}
-                aria-pressed={selectedCategory === category}
-                className={`category-tab ${
-                  selectedCategory === category ? "active" : ""
-                }`}
-                onClick={() => setSelectedCategory(category)}
+                className={`menu-view-tab${!isBestSellersView ? " active" : ""}`}
+                aria-pressed={!isBestSellersView}
+                onClick={() => {
+                  const nextParams = new URLSearchParams(searchParams);
+                  nextParams.delete("filter");
+                  setSearchParams(nextParams);
+                }}
               >
-                {category}
+                All Products
               </button>
-            ))}
+              <button
+                type="button"
+                className={`menu-view-tab${isBestSellersView ? " active" : ""}`}
+                aria-pressed={isBestSellersView}
+                onClick={() => {
+                  const nextParams = new URLSearchParams(searchParams);
+                  nextParams.set("filter", "best-sellers");
+                  setSearchParams(nextParams);
+                }}
+              >
+                Best Sellers
+              </button>
+            </div>
+
+            <div
+              className="category-tabs"
+              role="group"
+              aria-label="Filter by food category"
+            >
+              {categories.map((category) => (
+                <button
+                  type="button"
+                  key={category}
+                  aria-pressed={selectedCategory === category}
+                  className={`category-tab ${
+                    selectedCategory === category ? "active" : ""
+                  }`}
+                  onClick={() => setCategorySelection({
+                    view: isBestSellersView,
+                    category,
+                  })}
+                >
+                  {category}
+                </button>
+              ))}
+            </div>
           </div>
 
           <label className="menu-search">
@@ -966,8 +1080,16 @@ function MenuPage() {
           <section className="product-section">
             <div className="section-heading">
               <div>
-                <p className="menu-eyebrow">CACTUS CAFÉ MENU</p>
-                <h2>{showFeatured ? "More to explore" : "Explore the menu"}</h2>
+                <p className="menu-eyebrow">
+                  {isBestSellersView ? "BEST SELLERS" : "CACTUS CAFÉ MENU"}
+                </p>
+                <h2>
+                  {isBestSellersView
+                    ? "Guest favorites"
+                    : showFeatured
+                      ? "More to explore"
+                      : "Explore the menu"}
+                </h2>
               </div>
 
               <span className="product-count">
@@ -975,6 +1097,17 @@ function MenuPage() {
                 {catalogItems.length === 1 ? "item" : "items"}
               </span>
             </div>
+
+            {isBestSellersView
+              && !isLoadingSalesRanking
+              && (salesRankingError || rankedBestSellerCount < 3) && (
+              <p className="menu-best-seller-note" role="status">
+                {salesRankingError
+                  || (rankedBestSellerCount < 3
+                    ? "Order history is still growing; featured items fill out the list."
+                    : "")}
+              </p>
+              )}
 
             {visibleItems.length === 0 ? (
               <section className="menu-empty">
@@ -1004,6 +1137,7 @@ function MenuPage() {
                     isFavoritePending={pendingFavoriteIds.has(item.id)}
                     onToggleFavorite={handleToggleFavorite}
                     imagePriority={index < 6}
+                    isBestSeller={bestSellerItemIds.has(item.id)}
                   />
                 ))}
               </div>

@@ -98,6 +98,11 @@
   color: #173b2b;
 }
 
+.email-otp-close:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
 .email-otp-close:focus-visible {
   outline: 3px solid rgb(40 115 74 / 28%);
   outline-offset: 3px;
@@ -181,6 +186,12 @@
   outline: 3px solid rgb(40 115 74 / 17%);
 }
 
+.email-otp-input:disabled {
+  background: #f3f5ef;
+  cursor: wait;
+  opacity: 0.75;
+}
+
 .email-otp-primary {
   width: 100%;
   min-height: 48px;
@@ -203,6 +214,33 @@
 .email-otp-primary:disabled {
   cursor: not-allowed;
   opacity: 0.56;
+}
+
+.email-otp-verifying {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 3px 0 0;
+  color: #315238;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.email-otp-spinner {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: email-otp-spin 0.8s linear infinite;
+}
+
+@keyframes email-otp-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .email-otp-resend-row {
@@ -234,6 +272,18 @@
 .email-otp-expiry {
   margin: 10px 0 0;
   font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .email-otp-spinner {
+    animation: none;
+    border-right-color: currentColor;
+  }
+
+  .email-otp-close,
+  .email-otp-primary {
+    transition: none;
+  }
 }
 
 .email-otp-sr-only {
