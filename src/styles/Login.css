@@ -292,7 +292,7 @@
 
 .forgot-password-link {
   min-height: 24px;
-  align-self: flex-end;
+  margin-left: auto;
   padding: 0;
   border: 0;
   background: transparent;
@@ -402,28 +402,6 @@
   margin: 0;
   accent-color: #275d3b;
   cursor: pointer;
-}
-
-.help-link {
-  min-height: 28px;
-
-  display: inline-flex;
-  align-items: center;
-
-  color: #275d3b;
-  font-size: 0.74rem;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.help-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.help-link:focus-visible {
-  outline: 2px solid #275d3b;
-  outline-offset: 3px;
 }
 
 /* =========================================

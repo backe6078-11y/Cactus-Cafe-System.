@@ -568,6 +568,19 @@ function Login() {
                     {showPassword ? "Hide" : "Show"}
                   </button>
                 </div>
+              </div>
+
+              <div className="login-options">
+                <label className="remember-option">
+                  <input
+                    type="checkbox"
+                    name="remember"
+                    checked={rememberMe}
+                    onChange={(event) => setRememberMe(event.target.checked)}
+                    disabled={isLoading}
+                  />
+                  <span>Remember me</span>
+                </label>
 
                 <button
                   type="button"
@@ -583,26 +596,6 @@ function Login() {
                 >
                   Forgot password?
                 </button>
-              </div>
-
-              <div className="login-options">
-                <label className="remember-option">
-                  <input
-                    type="checkbox"
-                    name="remember"
-                    checked={rememberMe}
-                    onChange={(event) => setRememberMe(event.target.checked)}
-                    disabled={isLoading}
-                  />
-                  <span>Remember me</span>
-                </label>
-
-                <a
-                  href="mailto:support@cactuscafe.com"
-                  className="help-link"
-                >
-                  Need help?
-                </a>
               </div>
 
               <button
