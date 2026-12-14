@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   browserLocalPersistence,
   browserSessionPersistence,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   setPersistence,
   signOut,
 } from "firebase/auth";
@@ -28,6 +29,21 @@ const logLoginFailure = (stage, error) => {
   console.error("Login operation failed:", { stage, code });
 };
 
+const getPasswordResetErrorMessage = (errorCode) => {
+  switch (errorCode) {
+    case "auth/invalid-email":
+      return "Enter a valid email address.";
+    case "auth/too-many-requests":
+      return "Too many reset requests. Please wait a while before trying again.";
+    case "auth/user-not-found":
+      return "We couldn't send a reset link for that address. Check the email, or use Continue with Google if you registered that way.";
+    case "auth/network-request-failed":
+      return "Network error. Check your connection and try again.";
+    default:
+      return "We couldn't send the reset link. Please try again.";
+  }
+};
+
 function Login() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -43,6 +59,11 @@ function Login() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
+  const [isPasswordResetLoading, setIsPasswordResetLoading] = useState(false);
+  const [passwordResetMessage, setPasswordResetMessage] = useState("");
+  const [passwordResetMessageType, setPasswordResetMessageType] = useState("");
+  const resetEmailInputRef = useRef(null);
 
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("");
@@ -64,6 +85,10 @@ function Login() {
     });
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    if (isForgotPasswordOpen) resetEmailInputRef.current?.focus();
+  }, [isForgotPasswordOpen]);
 
   const continueCustomerLogin = (profile) => {
     const currentUser = auth.currentUser;
@@ -223,8 +248,44 @@ function Login() {
     }
   };
 
+  const handleSendPasswordReset = async (event) => {
+    event.preventDefault();
+    if (isPasswordResetLoading) return;
+
+    const cleanEmail = email.trim();
+    setPasswordResetMessage("");
+    setPasswordResetMessageType("");
+
+    if (!cleanEmail) {
+      setPasswordResetMessage("Enter your Gmail address to continue.");
+      setPasswordResetMessageType("error");
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setPasswordResetMessage("Enter a valid email address.");
+      setPasswordResetMessageType("error");
+      return;
+    }
+
+    try {
+      setIsPasswordResetLoading(true);
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setPasswordResetMessage(
+        "If an account can receive a reset email at this address, a link has been sent. Check your Gmail inbox and spam folder. If you registered with Google, click Continue with Google instead."
+      );
+      setPasswordResetMessageType("success");
+    } catch (error) {
+      logLoginFailure("password-reset-email", error);
+      setPasswordResetMessage(getPasswordResetErrorMessage(error?.code));
+      setPasswordResetMessageType("error");
+    } finally {
+      setIsPasswordResetLoading(false);
+    }
+  };
+
   const handleGoogleLogin = async () => {
-    if (isLoading) return;
+    if (isLoading || isPasswordResetLoading) return;
 
     setMessage("");
     setMessageType("");
@@ -333,136 +394,236 @@ function Login() {
         </Link>
 
         <header className="login-header">
-          <p className="login-eyebrow">WELCOME BACK</p>
+          <p className="login-eyebrow">
+            {isForgotPasswordOpen ? "ACCOUNT RECOVERY" : "WELCOME BACK"}
+          </p>
 
           <h1 id="login-title" className="login-title">
-            Log in
+            {isForgotPasswordOpen ? "Reset your password" : "Log in"}
           </h1>
 
           <p className="login-subtitle">
-            Enter your account details to continue.
+            {isForgotPasswordOpen
+              ? "We’ll help you get back into your account."
+              : "Enter your account details to continue."}
           </p>
         </header>
 
-        {message && (
-          <div
-            className={
-              messageType === "success"
-                ? "success-message"
-                : "error-message"
-            }
-            role="alert"
-            aria-live="polite"
-          >
-            <span
-              className="message-symbol"
-              aria-hidden="true"
-            >
-              {messageType === "success" ? "✓" : "!"}
-            </span>
+        {isForgotPasswordOpen ? (
+          <section className="forgot-password-view">
+            <p id="password-reset-helper" className="forgot-password-helper">
+              Enter your Gmail address to receive a password reset link. If you
+              originally signed in with the Continue with Google button, you
+              don't need a separate password—just click Continue with Google.
+            </p>
 
-            <span>{message}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleLogin} className="login-form">
-          <div className="form-group">
-            <label htmlFor="email" className="form-label">
-              Email address
-            </label>
-
-            <input
-              id="email"
-              name="email"
-              type="email"
-              className="form-input"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              autoComplete="email"
-              autoCapitalize="none"
-              spellCheck="false"
-              disabled={isLoading}
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="password" className="form-label">
-              Password
-            </label>
-
-            <div className="password-wrapper">
-              <input
-                id="password"
-                name="password"
-                type={showPassword ? "text" : "password"}
-                className="form-input password-input"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="current-password"
-                disabled={isLoading}
-                required
-              />
-
-              <button
-                type="button"
-                className="password-toggle"
-                onClick={() =>
-                  setShowPassword((current) => !current)
+            {passwordResetMessage && (
+              <div
+                className={
+                  passwordResetMessageType === "success"
+                    ? "success-message"
+                    : "error-message"
                 }
-                disabled={isLoading}
-                aria-label={
-                  showPassword ? "Hide password" : "Show password"
-                }
-                aria-pressed={showPassword}
+                role={passwordResetMessageType === "success" ? "status" : "alert"}
+                aria-live="polite"
               >
-                {showPassword ? "Hide" : "Show"}
-              </button>
-            </div>
-          </div>
-
-          <div className="login-options">
-            <label className="remember-option">
-              <input
-                type="checkbox"
-                name="remember"
-                checked={rememberMe}
-                onChange={(event) => setRememberMe(event.target.checked)}
-                disabled={isLoading}
-              />
-              <span>Remember me</span>
-            </label>
-
-            <a
-              href="mailto:support@cactuscafe.com"
-              className="help-link"
-            >
-              Need help?
-            </a>
-          </div>
-
-          <button
-            type="submit"
-            className="login-button"
-            disabled={isLoading}
-            aria-busy={isLoading}
-          >
-            {isLoading && (
-              <span
-                className="button-loader"
-                aria-hidden="true"
-              />
+                <span className="message-symbol" aria-hidden="true">
+                  {passwordResetMessageType === "success" ? "✓" : "!"}
+                </span>
+                <span>{passwordResetMessage}</span>
+              </div>
             )}
 
-            {isGoogleLoading
-              ? "Signing in with Google..."
-              : isLoading
-                ? "Logging in..."
-                : "Log in"}
-          </button>
-        </form>
+            <form
+              onSubmit={handleSendPasswordReset}
+              className="forgot-password-form"
+              noValidate
+            >
+              <div className="form-group">
+                <label htmlFor="reset-email" className="form-label">
+                  Gmail address
+                </label>
+                <input
+                  ref={resetEmailInputRef}
+                  id="reset-email"
+                  name="email"
+                  type="email"
+                  className="form-input"
+                  placeholder="you@gmail.com"
+                  value={email}
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    setPasswordResetMessage("");
+                    setPasswordResetMessageType("");
+                  }}
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  spellCheck="false"
+                  aria-describedby="password-reset-helper"
+                  disabled={isPasswordResetLoading}
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="login-button"
+                disabled={isPasswordResetLoading || isLoading}
+                aria-busy={isPasswordResetLoading}
+              >
+                {isPasswordResetLoading && (
+                  <span className="button-loader" aria-hidden="true" />
+                )}
+                {isPasswordResetLoading
+                  ? "Sending reset link..."
+                  : "Send Reset Link"}
+              </button>
+            </form>
+
+            <button
+              type="button"
+              className="forgot-password-back"
+              disabled={isPasswordResetLoading}
+              onClick={() => {
+                setIsForgotPasswordOpen(false);
+                setPasswordResetMessage("");
+                setPasswordResetMessageType("");
+              }}
+            >
+              Back to Log in
+            </button>
+          </section>
+        ) : (
+          <>
+            {message && (
+              <div
+                className={
+                  messageType === "success"
+                    ? "success-message"
+                    : "error-message"
+                }
+                role="alert"
+                aria-live="polite"
+              >
+                <span className="message-symbol" aria-hidden="true">
+                  {messageType === "success" ? "✓" : "!"}
+                </span>
+                <span>{message}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleLogin} className="login-form">
+              <div className="form-group">
+                <label htmlFor="email" className="form-label">
+                  Email address
+                </label>
+
+              <input
+                  id="email"
+                  name="email"
+                  type="email"
+                  className="form-input"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  spellCheck="false"
+                  disabled={isLoading}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="password" className="form-label">
+                  Password
+                </label>
+
+                <div className="password-wrapper">
+                  <input
+                    id="password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    className="form-input password-input"
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="current-password"
+                    disabled={isLoading}
+                    required
+                  />
+
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    onClick={() =>
+                      setShowPassword((current) => !current)
+                    }
+                    disabled={isLoading}
+                    aria-label={
+                      showPassword ? "Hide password" : "Show password"
+                    }
+                    aria-pressed={showPassword}
+                  >
+                    {showPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="forgot-password-link"
+                  disabled={isLoading}
+                  onClick={() => {
+                    setMessage("");
+                    setMessageType("");
+                    setPasswordResetMessage("");
+                    setPasswordResetMessageType("");
+                    setIsForgotPasswordOpen(true);
+                  }}
+                >
+                  Forgot password?
+                </button>
+              </div>
+
+              <div className="login-options">
+                <label className="remember-option">
+                  <input
+                    type="checkbox"
+                    name="remember"
+                    checked={rememberMe}
+                    onChange={(event) => setRememberMe(event.target.checked)}
+                    disabled={isLoading}
+                  />
+                  <span>Remember me</span>
+                </label>
+
+                <a
+                  href="mailto:support@cactuscafe.com"
+                  className="help-link"
+                >
+                  Need help?
+                </a>
+              </div>
+
+              <button
+                type="submit"
+                className="login-button"
+                disabled={isLoading}
+                aria-busy={isLoading}
+              >
+                {isLoading && (
+                  <span className="button-loader" aria-hidden="true" />
+                )}
+
+                {isGoogleLoading
+                  ? "Signing in with Google..."
+                  : isLoading
+                    ? "Logging in..."
+                    : "Log in"}
+              </button>
+            </form>
+          </>
+        )}
 
         <button
           type="button"
@@ -475,7 +636,7 @@ function Login() {
             boxShadow: "none",
           }}
           onClick={handleGoogleLogin}
-          disabled={isLoading}
+          disabled={isLoading || isPasswordResetLoading}
           aria-busy={isLoading}
         >
           <svg

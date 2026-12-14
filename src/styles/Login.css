@@ -290,6 +290,88 @@
   opacity: 0.55;
 }
 
+.forgot-password-link {
+  min-height: 24px;
+  align-self: flex-end;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #275d3b;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.forgot-password-link:hover:not(:disabled) {
+  color: #39714c;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.forgot-password-link:focus-visible,
+.forgot-password-back:focus-visible {
+  outline: 2px solid #275d3b;
+  outline-offset: 3px;
+}
+
+.forgot-password-link:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.forgot-password-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.forgot-password-helper {
+  margin: 0;
+  color: #68716b;
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.forgot-password-view .error-message,
+.forgot-password-view .success-message {
+  margin: 0;
+}
+
+.forgot-password-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.forgot-password-back {
+  min-height: 36px;
+  align-self: center;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #275d3b;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.forgot-password-back:hover:not(:disabled) {
+  background: #edf3ec;
+  color: #39714c;
+}
+
+.forgot-password-back:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
 /* =========================================
    OPTIONS
 ========================================= */
@@ -723,7 +805,9 @@
 @media (prefers-reduced-motion: reduce) {
   .login-close,
   .form-input,
-  .login-button {
+  .login-button,
+  .forgot-password-link,
+  .forgot-password-back {
     transition: none;
   }
 
