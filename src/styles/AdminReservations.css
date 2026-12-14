@@ -494,46 +494,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.admin-reservations-profile {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 11px;
-  padding-left: 20px;
-  border-left: 1px solid var(--reservation-border);
-}
-
-.admin-reservations-profile-avatar {
-  display: grid;
-  width: 40px;
-  height: 40px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--reservation-green-soft);
-  color: var(--reservation-green);
-  font-size: 14px;
-  font-weight: 850;
-}
-
-.admin-reservations-profile-copy {
-  display: grid;
-  gap: 4px;
-}
-
-.admin-reservations-profile-copy strong {
-  max-width: 150px;
-  overflow: hidden;
-  color: var(--reservation-ink);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admin-reservations-profile-copy small {
-  color: var(--reservation-muted);
-  font-size: 10px;
-}
-
 .admin-reservations-mobile-toggle,
 .admin-reservations-backdrop {
   display: none;
@@ -985,12 +945,75 @@
   cursor: pointer;
 }
 
-.admin-reservation-receipt-dialog-content > img {
+.admin-reservation-receipt-image-viewport {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 160px;
+  max-height: min(68vh, 900px);
+  overflow: hidden;
+  place-items: center;
+  border: 1px solid var(--reservation-border);
+  border-radius: 9px;
+  background: #f7faf7;
+  touch-action: none;
+  cursor: zoom-in;
+}
+
+.admin-reservation-receipt-image-viewport.is-zoomed {
+  cursor: grab;
+}
+
+.admin-reservation-receipt-image-viewport.is-panning {
+  cursor: grabbing;
+}
+
+.admin-reservation-receipt-image-viewport img {
   display: block;
+  width: 100%;
   max-width: 100%;
-  max-height: calc(100vh - 150px);
+  max-height: min(68vh, 900px);
   border-radius: 8px;
   object-fit: contain;
+  transform-origin: center;
+  transition: transform 180ms ease;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.admin-reservation-receipt-image-viewport.is-panning img {
+  transition: none;
+}
+
+.admin-reservation-receipt-zoom-hint {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  max-width: calc(100% - 20px);
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 999px;
+  background: rgb(25 58 39 / 78%);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+.admin-reservation-receipt-zoom-hint button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 .admin-reservation-payment .admin-reservation-payment-reference {
@@ -1196,11 +1219,11 @@
     gap: 14px;
   }
 
-  .admin-reservations-profile {
+  .admin-reservations-header .workspace-profile-badge {
     padding-left: 12px;
   }
 
-  .admin-reservations-profile-copy {
+  .admin-reservations-header .workspace-profile-badge-copy {
     display: none;
   }
 
@@ -1306,15 +1329,10 @@
     font-size: 8px;
   }
 
-  .admin-reservations-profile {
+  .admin-reservations-header .workspace-profile-badge {
     grid-area: profile;
     padding-left: 0;
     border-left: 0;
-  }
-
-  .admin-reservations-profile-avatar {
-    width: 34px;
-    height: 34px;
   }
 
   .admin-reservations-header-actions {
@@ -1482,7 +1500,8 @@
   .admin-refresh-button,
   .overview-stat-button,
   .admin-reservation-card,
-  .loading-bar::after {
+  .loading-bar::after,
+  .admin-reservation-receipt-image-viewport img {
     animation: none;
     transition: none;
   }

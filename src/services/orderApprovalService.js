@@ -295,6 +295,7 @@ export const approveOrderRequest = async (
         deliveryBarangay: currentRequest.deliveryBarangay,
         deliveryFee: currentPricing.deliveryFee,
         itemsSubtotal: currentPricing.itemsSubtotal,
+        assignedRiderId: null,
       }
       : {}),
     ...(Object.hasOwn(currentRequest, "deliveryLocation")

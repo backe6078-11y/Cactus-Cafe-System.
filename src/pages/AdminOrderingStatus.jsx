@@ -11,6 +11,7 @@ import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import { useAuth } from "../context/Authcontext";
 import { logout } from "../services/authService";
 import { db } from "../services/firebase";
+import { getWorkspaceRoleLabel } from "../utils/userRole";
 import {
   DEFAULT_ORDERING_STATUS,
   normalizeOrderingStatus,
@@ -219,12 +220,8 @@ function AdminOrderingStatus() {
     }
   };
 
-  const profileName = user?.displayName || user?.email || "Cafe Admin";
-  const roleLabel = role === "admin"
-    ? "Admin"
-    : role === "staff"
-      ? "Staff"
-      : null;
+  const profileName = user?.displayName || user?.email || "";
+  const roleLabel = getWorkspaceRoleLabel(role);
   const handleAvailabilityChange = (key, enabled) => {
     if (key === "disableSundayDelivery") {
       setDisableSundayDelivery(enabled);
@@ -284,7 +281,7 @@ function AdminOrderingStatus() {
         className={`admin-reviews-sidebar ${
           mobileNavigationOpen ? "is-open" : ""
         }`}
-        aria-label="Admin navigation"
+        aria-label={`${roleLabel || "Café Owner"} navigation`}
       >
         <NavLink
           to="/admin/monthly-records"
@@ -294,7 +291,9 @@ function AdminOrderingStatus() {
           <span className="admin-reviews-brand-mark" aria-hidden="true">C</span>
           <span>
             <strong>Cactus Café</strong>
-            <small>ADMIN WORKSPACE</small>
+            <small>
+              {(roleLabel || "Café Owner").toUpperCase()} WORKSPACE
+            </small>
           </span>
         </NavLink>
 

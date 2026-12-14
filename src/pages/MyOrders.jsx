@@ -24,7 +24,11 @@ import {
 } from "../services/paymentRecordService";
 import { normalizeDeliveryProofUrl } from "../utils/deliveryProofUrl.js";
 import { registerMobileRefreshHandler } from "../utils/mobileRefresh";
-import { parseOrderQrValue } from "../utils/orderQr";
+import {
+  getOrderTypeLabel,
+  normalizeOrderType,
+  parseOrderQrValue,
+} from "../utils/orderQr";
 import {
   DELIVERY_WAITING_FEE,
   formatDeliveryGraceRemaining,
@@ -45,6 +49,12 @@ const BASE_STATUS_STEPS = [
 
 const REVIEW_PROMPT_DISMISSALS_KEY = "cactus-cafe:dismissed-review-orders";
 const ACTIVE_ORDER_TAB_KEY = "cactus-cafe:my-orders-tab";
+const ORDER_FULFILLMENT_FILTERS = [
+  { label: "All", value: "all" },
+  { label: "Delivery", value: "delivery" },
+  { label: "Take-Out", value: "takeout" },
+  { label: "Dine-In", value: "dine-in" },
+];
 
 const getStatusClass = (status) =>
   normalizeOrderStatus(status).toLowerCase().replace(/\s+/g, "-");
@@ -139,6 +149,117 @@ const formatDate = (timestamp) => {
     timeStyle: "short",
   });
 };
+
+const getOrderDateSearchText = (timestamp) => {
+  let date = null;
+  if (typeof timestamp?.toDate === "function") {
+    date = timestamp.toDate();
+  } else if (timestamp instanceof Date) {
+    date = timestamp;
+  } else if (typeof timestamp === "string" || typeof timestamp === "number") {
+    date = new Date(timestamp);
+  }
+
+  const dateSearchValues =
+    date instanceof Date && Number.isFinite(date.getTime())
+      ? [
+        date.toISOString().slice(0, 10),
+        date.toLocaleDateString("en-PH"),
+        date.toLocaleString("en-PH"),
+      ]
+      : [];
+  return [formatDate(timestamp), ...dateSearchValues].join(" ").toLowerCase();
+};
+
+function CustomerPaymentReceiptPreview({ orderId, proofUrl, reference }) {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const previewButtonRef = useRef(null);
+  const closeButtonRef = useRef(null);
+
+  useEffect(() => {
+    if (!previewOpen) return undefined;
+
+    const previewButton = previewButtonRef.current;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setPreviewOpen(false);
+    };
+
+    document.addEventListener("keydown", closeOnEscape);
+    closeButtonRef.current?.focus();
+
+    return () => {
+      document.removeEventListener("keydown", closeOnEscape);
+      previewButton?.focus();
+    };
+  }, [previewOpen]);
+
+  return (
+    <>
+      <button
+        ref={previewButtonRef}
+        type="button"
+        className="qr-receipt-link"
+        onClick={() => setPreviewOpen(true)}
+        aria-label={`View GCash receipt for order ${orderId}`}
+      >
+        <img
+          className="checkout-payment-proof-thumbnail"
+          src={proofUrl}
+          alt=""
+        />
+        <span>View receipt</span>
+      </button>
+      {previewOpen && (
+        <div
+          className="qr-receipt-lightbox"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setPreviewOpen(false);
+            }
+          }}
+        >
+          <section
+            className="qr-receipt-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="qr-receipt-dialog-title"
+          >
+            <header>
+              <div>
+                <p className="orders-eyebrow">GCASH RECEIPT</p>
+                <h2 id="qr-receipt-dialog-title">Payment receipt</h2>
+              </div>
+              <button
+                ref={closeButtonRef}
+                type="button"
+                className="qr-receipt-dialog-close"
+                onClick={() => setPreviewOpen(false)}
+              >
+                Close
+              </button>
+            </header>
+            <dl className="qr-receipt-dialog-context">
+              <div>
+                <dt>Order ID</dt>
+                <dd>{orderId}</dd>
+              </div>
+              <div>
+                <dt>GCash reference number</dt>
+                <dd>{reference || "Not available"}</dd>
+              </div>
+            </dl>
+            <img
+              className="qr-receipt-dialog-image"
+              src={proofUrl}
+              alt={`Uploaded GCash payment receipt for order ${orderId}`}
+            />
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
 
 function CustomerDeliveryProof({ proofUrl }) {
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
@@ -243,15 +364,40 @@ function CustomerDeliveryProof({ proofUrl }) {
   );
 }
 
-const getOrderItemName = (item) => {
-  const name = typeof item.name === "string" && item.name.trim()
+const getOrderItemName = (item, menuItem) => {
+  const name = typeof item?.name === "string" && item.name.trim()
     ? item.name.trim()
-    : item.id || "Item";
-  const size = typeof item.size === "string" ? item.size.trim() : "";
+    : typeof menuItem?.name === "string" && menuItem.name.trim()
+      ? menuItem.name.trim()
+      : item?.id || "Item";
+  const size = typeof item?.size === "string" ? item.size.trim() : "";
 
   return size && !name.endsWith(`(${size})`)
     ? `${name} (${size})`
     : name;
+};
+
+const getOrderItemsSummary = (items, menuItemsById) => {
+  const orderItems = Array.isArray(items) ? items : [];
+  const quantity = orderItems.reduce((total, item) => {
+    const itemQuantity = Number(item?.quantity) || 0;
+    return total + Math.max(0, itemQuantity);
+  }, 0);
+  const itemNames = orderItems
+    .slice(0, 2)
+    .map((item) => getOrderItemName(
+      item,
+      menuItemsById.get(item?.id),
+    ));
+
+  return {
+    quantity,
+    summary: itemNames.length
+      ? `${itemNames.join(", ")}${orderItems.length > 2
+        ? ` +${orderItems.length - 2} more`
+        : ""}`
+      : "No item details available",
+  };
 };
 
 const getRequestedItemName = (item, menuItem) => {
@@ -490,17 +636,62 @@ const getPaymentStatusClass = (record) => {
     .replace(/_/g, "-");
 };
 
-const formatOrderType = (orderType) => {
-  const labels = {
-    takeout: "Takeout",
-    pickup: "Takeout",
-    delivery: "Delivery",
-    "dine-in": "Dine-in",
-    dinein: "Dine-in",
-  };
+const getOrderTypeValue = (orderOrType) => {
+  const values = orderOrType && typeof orderOrType === "object"
+    ? [
+      orderOrType.orderType,
+      orderOrType.fulfillmentType,
+      orderOrType.order_type,
+      orderOrType.fulfillment_type,
+    ]
+    : [orderOrType];
+  return values.map(normalizeOrderType).find(Boolean) || null;
+};
 
-  const normalizedOrderType = String(orderType || "").trim().toLowerCase();
-  return labels[normalizedOrderType] || "Not specified";
+const formatOrderType = (orderOrType) => {
+  const orderType = getOrderTypeValue(orderOrType);
+  return orderType ? getOrderTypeLabel(orderType) : "Not specified";
+};
+
+const doesOrderMatchFilters = (
+  record,
+  { searchTerm, fulfillmentFilter, isRequest, menuItemsById },
+) => {
+  if (!record) return false;
+
+  const orderType = getOrderTypeValue(record);
+  if (fulfillmentFilter !== "all" && orderType !== fulfillmentFilter) {
+    return false;
+  }
+  if (!searchTerm) return true;
+
+  const itemSearchText = (Array.isArray(record.items) ? record.items : [])
+    .map((item) => {
+      const itemName = [
+        item?.name,
+        menuItemsById.get(item?.id)?.name,
+        item?.id,
+        item?.size,
+      ].filter((value) => typeof value === "string" && value.trim()).join(" ");
+      return itemName;
+    })
+    .join(" ");
+  const statusSearchText = [
+    record.status,
+    normalizeOrderStatus(record.status, isRequest ? "request" : undefined),
+  ].join(" ");
+  const orderTypeSearchText = orderType
+    ? getOrderTypeLabel(orderType)
+    : "Not specified";
+  const searchText = [
+    record.id,
+    itemSearchText,
+    statusSearchText,
+    getOrderDateSearchText(record.createdAt),
+    orderTypeSearchText,
+  ].join(" ").toLowerCase();
+
+  return searchText.includes(searchTerm);
 };
 
 function OrderStatusTracker({
@@ -596,6 +787,8 @@ function MyOrders() {
   const [orders, setOrders] = useState([]);
   const [orderQrOrder, setOrderQrOrder] = useState(null);
   const [activeOrderTab, setActiveOrderTab] = useState("active");
+  const [orderSearchQuery, setOrderSearchQuery] = useState("");
+  const [fulfillmentFilter, setFulfillmentFilter] = useState("all");
   const [tabStorageReadyForUser, setTabStorageReadyForUser] = useState("");
   const [loading, setLoading] = useState(true);
   const [currentTime, setCurrentTime] = useState(() => Date.now());
@@ -631,6 +824,7 @@ function MyOrders() {
   const retryInProgressRef = useRef(false);
   const readUserIdRef = useRef("");
   const autoOpenedOrderQrRef = useRef("");
+  const pendingRequestsSectionRef = useRef(null);
   const queriedOrderId = parseOrderQrValue(searchParams.get("orderId"));
   const wasOfflineRef = useRef(
     typeof navigator !== "undefined" && !navigator.onLine
@@ -1073,6 +1267,12 @@ function MyOrders() {
     ),
     [orderRequests],
   );
+  const pendingRequests = useMemo(
+    () => activeOrderRequests.filter(
+      (request) => normalizeOrderStatus(request.status, "request") === "Pending",
+    ),
+    [activeOrderRequests],
+  );
   const declinedOrderRequests = useMemo(
     () => orderRequests.filter((request) =>
       normalizeOrderStatus(request.status, "request") === "Declined"
@@ -1080,12 +1280,47 @@ function MyOrders() {
     [orderRequests],
   );
   const historyOrderCount = orderHistory.length + declinedOrderRequests.length;
-  const visibleOrderCount = activeOrderTab === "history"
-    ? historyOrderCount
-    : activeOrders.length;
   const visibleOrders = activeOrderTab === "active"
     ? activeOrders
     : orderHistory;
+  const searchTerm = orderSearchQuery.trim().toLowerCase();
+  const hasActiveOrderFilters = Boolean(
+    searchTerm || fulfillmentFilter !== "all",
+  );
+  const filteredOrders = useMemo(
+    () => visibleOrders.filter((order) => doesOrderMatchFilters(order, {
+      searchTerm,
+      fulfillmentFilter,
+      menuItemsById,
+    })),
+    [visibleOrders, searchTerm, fulfillmentFilter, menuItemsById],
+  );
+  const filteredDeclinedRequests = useMemo(
+    () => activeOrderTab !== "history"
+      ? []
+      : declinedOrderRequests.filter((request) =>
+        doesOrderMatchFilters(request, {
+          searchTerm,
+          fulfillmentFilter,
+          menuItemsById,
+          isRequest: true,
+        })
+      ),
+    [
+      activeOrderTab,
+      declinedOrderRequests,
+      searchTerm,
+      fulfillmentFilter,
+      menuItemsById,
+    ],
+  );
+  const filteredOrderCount =
+    filteredOrders.length + filteredDeclinedRequests.length;
+
+  const resetOrderFilters = () => {
+    setOrderSearchQuery("");
+    setFulfillmentFilter("all");
+  };
 
   useEffect(() => {
     if (!queriedOrderId) {
@@ -1205,6 +1440,18 @@ function MyOrders() {
       loadMenuItems();
     }
   };
+
+  const handleViewPendingRequests = useCallback(() => {
+    const section = pendingRequestsSectionRef.current;
+    if (!section?.scrollIntoView) return;
+
+    const prefersReducedMotion =
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+    section.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  }, []);
 
   const handleReferenceChange = (orderId, value) => {
     setReferenceInputs((current) => ({
@@ -1369,7 +1616,7 @@ function MyOrders() {
 
         {(orders.length > 0 || !error) && (
           <>
-            {orders.length > 0 && (
+            {(orders.length > 0 || pendingRequests.length > 0) && (
               <section className="orders-overview">
                 <div className="overview-item">
                   <span>Total orders</span>
@@ -1379,6 +1626,13 @@ function MyOrders() {
                 <div className="overview-item">
                   <span>Active orders</span>
                   <strong>{activeOrders.length}</strong>
+                  {!requestsLoading
+                    && !requestsError
+                    && pendingRequests.length > 0 && (
+                      <small className="overview-pending-note">
+                        + {pendingRequests.length} pending awaiting review
+                      </small>
+                    )}
                 </div>
               </section>
             )}
@@ -1444,8 +1698,8 @@ function MyOrders() {
                 </div>
 
                 <span className="orders-count">
-                  {visibleOrderCount}{" "}
-                  {visibleOrderCount === 1 ? "order" : "orders"}
+                  {filteredOrderCount}{" "}
+                  {filteredOrderCount === 1 ? "order" : "orders"}
                 </span>
               </div>
 
@@ -1480,6 +1734,61 @@ function MyOrders() {
                 </button>
               </div>
 
+              <div className="orders-filter-toolbar">
+                <div className="orders-search-row">
+                  <label className="orders-search-field">
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <circle cx="10.8" cy="10.8" r="6.8" />
+                      <path d="m16 16 4.5 4.5" />
+                    </svg>
+                    <input
+                      type="search"
+                      value={orderSearchQuery}
+                      onChange={(event) => setOrderSearchQuery(event.target.value)}
+                      placeholder="Search ID, item, status, or date"
+                      aria-label="Search orders by Order ID, item name, status, or date"
+                    />
+                  </label>
+                  {hasActiveOrderFilters && (
+                    <button
+                      type="button"
+                      className="orders-filter-reset"
+                      onClick={resetOrderFilters}
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  className="orders-fulfillment-filters"
+                  role="group"
+                  aria-label="Filter orders by fulfillment type"
+                >
+                  {ORDER_FULFILLMENT_FILTERS.map((filter) => (
+                    <button
+                      key={filter.value}
+                      type="button"
+                      className={`orders-fulfillment-filter${
+                        fulfillmentFilter === filter.value ? " is-selected" : ""
+                      }`}
+                      aria-pressed={fulfillmentFilter === filter.value}
+                      onClick={() => setFulfillmentFilter(filter.value)}
+                    >
+                      {filter.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div
                 id="orders-tab-panel"
                 className="orders-tab-panel"
@@ -1488,56 +1797,105 @@ function MyOrders() {
                   ? "active-orders-tab"
                   : "order-history-tab"}
               >
-                {visibleOrderCount === 0 && (
-                  <section className="orders-tab-empty">
-                    <h3>
-                      {orders.length === 0
-                        ? "No orders yet"
-                        : activeOrderTab === "active"
-                          ? "No active orders right now"
-                          : "No orders in history yet"}
-                    </h3>
-                    <p>
-                      {orders.length === 0
-                        ? "Your orders will appear here once they are approved. Requests awaiting cafe review remain in Order requests."
-                        : activeOrderTab === "active"
-                          ? "Your past orders are still available in Order History."
-                          : "Your current orders will appear in Active Orders."}
-                    </p>
-                    <div className="orders-tab-empty-actions">
-                      {activeOrderTab === "active" && historyOrderCount > 0 && (
+                {filteredOrderCount === 0 && (
+                  hasActiveOrderFilters ? (
+                    <section className="orders-tab-empty orders-filtered-empty">
+                      <h3>No matching orders</h3>
+                      <p>
+                        Try another Order ID, item name, status, date, or
+                        fulfillment type.
+                      </p>
+                      <div className="orders-tab-empty-actions">
                         <button
                           type="button"
                           className="order-empty-switch"
-                          onClick={() => setActiveOrderTab("history")}
+                          onClick={resetOrderFilters}
                         >
-                          View Order History ({historyOrderCount})
+                          Reset search &amp; filters
                         </button>
-                      )}
-                      {activeOrderTab === "history" && activeOrders.length > 0 && (
+                      </div>
+                    </section>
+                  ) : activeOrderTab === "active"
+                    && activeOrders.length === 0
+                    && pendingRequests.length > 0 ? (
+                    <section className="orders-tab-empty orders-pending-empty">
+                      <h3>No approved active orders yet</h3>
+                      <p>
+                        Approved orders appear here once confirmed by café
+                        staff. You have {pendingRequests.length} pending
+                        {pendingRequests.length === 1 ? " request" : " requests"}
+                        {" "}awaiting review below.
+                      </p>
+                      <div className="orders-tab-empty-actions">
                         <button
                           type="button"
                           className="order-empty-switch"
-                          onClick={() => setActiveOrderTab("active")}
+                          aria-controls="pending-order-requests"
+                          onClick={handleViewPendingRequests}
                         >
-                          View Active Orders ({activeOrders.length})
+                          View Pending Requests
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="browse-menu-button"
-                        onClick={() => navigate("/menu")}
-                      >
-                        Browse Menu
-                      </button>
-                    </div>
-                  </section>
+                      </div>
+                    </section>
+                  ) : (
+                    <section className="orders-tab-empty">
+                      <h3>
+                        {orders.length === 0
+                          ? "No orders yet"
+                          : activeOrderTab === "active"
+                            ? "No active orders right now"
+                            : "No orders in history yet"}
+                      </h3>
+                      <p>
+                        {orders.length === 0
+                          ? "Your orders will appear here once they are approved. Requests awaiting cafe review remain in Order requests."
+                          : activeOrderTab === "active"
+                            ? "Your past orders are still available in Order History."
+                            : "Your current orders will appear in Active Orders."}
+                      </p>
+                      <div className="orders-tab-empty-actions">
+                        {activeOrderTab === "active" && historyOrderCount > 0 && (
+                          <button
+                            type="button"
+                            className="order-empty-switch"
+                            onClick={() => setActiveOrderTab("history")}
+                          >
+                            View Order History ({historyOrderCount})
+                          </button>
+                        )}
+                        {activeOrderTab === "history" && activeOrders.length > 0 && (
+                          <button
+                            type="button"
+                            className="order-empty-switch"
+                            onClick={() => setActiveOrderTab("active")}
+                          >
+                            View Active Orders ({activeOrders.length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="browse-menu-button"
+                          onClick={() => navigate("/menu")}
+                        >
+                          Browse Menu
+                        </button>
+                      </div>
+                    </section>
+                  )
                 )}
 
                 {activeOrderTab === "history" &&
-                  declinedOrderRequests.map((request) => {
+                  filteredDeclinedRequests.map((request) => {
                     const rejectionReason = getDeclineReason(request)
                       || "The cafe declined this order request.";
+                    const itemSummary = getOrderItemsSummary(
+                      request.items,
+                      menuItemsById,
+                    );
+                    const requestTotal = getRequestedItemsTotal(
+                      request.items,
+                      menuItemsById,
+                    );
 
                     return (
                       <article
@@ -1557,12 +1915,29 @@ function MyOrders() {
 
                           <div className="order-card-badges">
                             <span className="order-type-badge">
-                              {formatOrderType(request.orderType)}
+                              {formatOrderType(request)}
                             </span>
                             <span className="order-status status-declined">
                               <span className="status-indicator" />
                               Declined
                             </span>
+                          </div>
+                        </div>
+
+                        <div className="order-summary-grid">
+                          <div className="order-summary-items">
+                            <span>Items ({itemSummary.quantity})</span>
+                            <strong className="order-items-summary">
+                              {itemSummary.summary}
+                            </strong>
+                          </div>
+                          <div>
+                            <span>Total payment</span>
+                            <strong className="order-total">
+                              {requestTotal === null
+                                ? "—"
+                                : formatPrice(requestTotal)}
+                            </strong>
                           </div>
                         </div>
 
@@ -1574,9 +1949,13 @@ function MyOrders() {
                     );
                   })}
 
-                {visibleOrders.map((order) => {
+                {filteredOrders.map((order) => {
                 const normalizedStatus = normalizeOrderStatus(
                   order.status
+                );
+                const itemSummary = getOrderItemsSummary(
+                  order.items,
+                  menuItemsById,
                 );
                 const gracePeriod = getDeliveryGracePeriod(order, currentTime);
                 const deliveryProofUrl = normalizeDeliveryProofUrl(
@@ -1664,7 +2043,7 @@ function MyOrders() {
 
                       <div className="order-card-badges">
                         <span className="order-type-badge">
-                          {formatOrderType(order.orderType)}
+                          {formatOrderType(order)}
                         </span>
                         <span
                           className={`order-status status-${getStatusClass(
@@ -1707,15 +2086,10 @@ function MyOrders() {
                       )}
 
                     <div className="order-summary-grid">
-                      <div>
-                        <span>Items</span>
-                        <strong>
-                          {order.items?.reduce(
-                            (total, item) =>
-                              total +
-                              Number(item.quantity || 0),
-                            0
-                          ) || 0}
+                      <div className="order-summary-items">
+                        <span>Items ({itemSummary.quantity})</span>
+                        <strong className="order-items-summary">
+                          {itemSummary.summary}
                         </strong>
                       </div>
 
@@ -1833,21 +2207,14 @@ function MyOrders() {
                             </div>
                           )}
                           {order.paymentProofUrl && (
-                            <div>
+                            <div className="qr-receipt-detail">
                               <dt>Receipt screenshot</dt>
                               <dd>
-                                <a
-                                  href={order.paymentProofUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  <img
-                                    className="checkout-payment-proof-thumbnail"
-                                    src={order.paymentProofUrl}
-                                    alt="Uploaded GCash payment receipt"
-                                  />
-                                  View receipt
-                                </a>
+                                <CustomerPaymentReceiptPreview
+                                  orderId={order.id}
+                                  proofUrl={order.paymentProofUrl}
+                                  reference={order.paymentReference}
+                                />
                               </dd>
                             </div>
                           )}
@@ -2065,7 +2432,10 @@ function MyOrders() {
                               >
                                 <div>
                                   <strong>
-                                    {getOrderItemName(item)}
+                                    {getOrderItemName(
+                                      item,
+                                      menuItemsById.get(item?.id),
+                                    )}
                                   </strong>
 
                                   <span>
@@ -2148,6 +2518,8 @@ function MyOrders() {
         )}
 
         <section
+          ref={pendingRequestsSectionRef}
+          id="pending-order-requests"
           className="request-history"
           aria-labelledby="request-history-title"
           hidden={activeOrderTab === "history"}

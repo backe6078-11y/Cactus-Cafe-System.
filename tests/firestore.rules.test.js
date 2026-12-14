@@ -86,6 +86,7 @@ function makeOrder(request = makeRequest(), overrides = {}) {
         deliveryBarangay: request.deliveryBarangay,
         deliveryFee: request.deliveryFee,
         itemsSubtotal,
+        assignedRiderId: null,
       }
       : {}),
     ...(Object.hasOwn(request, "deliveryLocation")
@@ -524,16 +525,135 @@ describe("rider delivery access", () => {
   const riderOrder = {
     customerId: "customer-1",
     orderType: "delivery",
-    assignedRiderId: "rider-1",
     status: "Ready",
     items: [{ id: "coffee", quantity: 1, price: 4 }],
     total: 4,
     updatedAt: Timestamp.fromMillis(1000),
   };
 
-  it("allows assigned riders to progress delivery status and notify the customer", async () => {
+  it("allows any rider to read eligible deliveries without assignment locks", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await Promise.all([
+        setDoc(doc(db, "orders/ready-delivery"), {
+          customerId: "customer-1",
+          orderType: "delivery",
+          status: "Ready",
+        }),
+        setDoc(doc(db, "orders/ready-legacy-assigned"), {
+          customerId: "customer-1",
+          orderType: "delivery",
+          assignedRiderId: "rider-2",
+          status: "Ready",
+        }),
+        setDoc(doc(db, "orders/out-for-delivery"), {
+          customerId: "customer-1",
+          orderType: "delivery",
+          status: "Out for Delivery",
+        }),
+        setDoc(doc(db, "orders/not-ready"), {
+          customerId: "customer-1",
+          orderType: "delivery",
+          status: "Preparing",
+        }),
+        setDoc(doc(db, "orders/ready-fulfillment-type"), {
+          customerId: "customer-1",
+          fulfillmentType: "delivery",
+          status: "Ready",
+        }),
+        setDoc(doc(db, "orders/ready-delivery-type"), {
+          customerId: "customer-1",
+          deliveryType: "Delivery",
+          status: "Ready",
+        }),
+        setDoc(doc(db, "orders/ready-takeout"), {
+          customerId: "customer-1",
+          orderType: "takeout",
+          status: "Ready",
+        }),
+      ]);
+    });
+
+    const riderDb = testEnv.authenticatedContext("rider-1").firestore();
+    await assertSucceeds(getDoc(doc(riderDb, "orders/ready-delivery")));
+    await assertSucceeds(getDoc(doc(riderDb, "orders/ready-legacy-assigned")));
+    await assertSucceeds(
+      updateDoc(doc(riderDb, "orders/ready-legacy-assigned"), {
+        status: "Out for Delivery",
+        pickedUpAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    const legacyAssignedOrder = await assertSucceeds(
+      getDoc(doc(riderDb, "orders/ready-legacy-assigned")),
+    );
+    assert.equal(legacyAssignedOrder.data().assignedRiderId, "rider-2");
+    await assertSucceeds(getDoc(doc(riderDb, "orders/out-for-delivery")));
+    await assertSucceeds(
+      getDoc(doc(riderDb, "orders/ready-fulfillment-type")),
+    );
+    await assertSucceeds(
+      getDoc(doc(riderDb, "orders/ready-delivery-type")),
+    );
+    await assertFails(
+      getDoc(doc(riderDb, "orders/not-ready")),
+    );
+    await assertFails(
+      getDoc(doc(riderDb, "orders/ready-takeout")),
+    );
+    const deliveryQuery = query(
+      collection(riderDb, "orders"),
+      where("orderType", "==", "delivery"),
+      where("status", "in", [
+        "Ready",
+        "Ready for Pickup",
+        "Ready for Delivery",
+        "Out for Delivery",
+        "Delivered",
+        "Completed",
+      ]),
+    );
+    const deliverySnapshot = await assertSucceeds(getDocs(deliveryQuery));
+    assert.deepEqual(
+      deliverySnapshot.docs.map((orderDoc) => orderDoc.id).sort(),
+      ["out-for-delivery", "ready-delivery", "ready-legacy-assigned"],
+    );
+  });
+
+  it("allows staff to normalize legacy delivery metadata", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "orders/legacy-ready-delivery"), {
+        customerId: "customer-1",
+        orderType: "delivery",
+        status: "Ready",
+      });
+      await setDoc(doc(context.firestore(), "orders/legacy-preparing"), {
+        customerId: "customer-1",
+        orderType: "delivery",
+        status: "Preparing",
+      });
+    });
+
+    const staffDb = testEnv.authenticatedContext("staff-1").firestore();
+    await assertSucceeds(
+      updateDoc(doc(staffDb, "orders/legacy-ready-delivery"), {
+        assignedRiderId: null,
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(staffDb, "orders/legacy-preparing"), {
+        assignedRiderId: null,
+      }),
+    );
+  });
+
+  it("allows any rider to progress eligible delivery statuses without changing assignments", async () => {
     await testEnv.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore(), "orders/rider-order"), riderOrder);
+      await setDoc(
+        doc(context.firestore(), "orders/rider-ready-completion"),
+        riderOrder,
+      );
     });
 
     const riderDb = testEnv.authenticatedContext("rider-1").firestore();
@@ -570,16 +690,63 @@ describe("rider delivery access", () => {
       }),
     );
     await assertFails(noteOnlyBatch.commit());
+    await assertFails(
+      updateDoc(riderOrderRef, {
+        status: "Cancelled",
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(updateDoc(riderOrderRef, { total: 100 }));
+    await assertFails(
+      updateDoc(riderOrderRef, { assignedRiderId: "rider-2" }),
+    );
 
-    const completionBatch = writeBatch(riderDb);
-    completionBatch.update(riderOrderRef, {
+    const otherRiderDb = testEnv.authenticatedContext("rider-2").firestore();
+    const otherRiderOrderRef = doc(otherRiderDb, "orders/rider-order");
+    await assertFails(
+      updateDoc(otherRiderOrderRef, {
+        status: "Out for Delivery",
+        pickedUpAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    const readyOrderRef = doc(riderDb, "orders/rider-ready-completion");
+    await assertFails(
+      updateDoc(readyOrderRef, {
+        status: "Completed",
+        deliveredAt: serverTimestamp(),
+        completedAt: serverTimestamp(),
+        completedBy: "rider-1",
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      updateDoc(otherRiderOrderRef, {
+        status: "Completed",
+        deliveredAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      updateDoc(otherRiderOrderRef, {
+        status: "Completed",
+        deliveredAt: serverTimestamp(),
+        completedAt: serverTimestamp(),
+        completedBy: "rider-1",
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    const completionBatch = writeBatch(otherRiderDb);
+    completionBatch.update(otherRiderOrderRef, {
       status: "Completed",
       deliveredAt: serverTimestamp(),
+      completedAt: serverTimestamp(),
+      completedBy: "rider-2",
       deliveryNotes: "Handed to customer.",
       updatedAt: serverTimestamp(),
     });
     completionBatch.set(
-      doc(riderDb, "notifications/rider-order-delivered"),
+      doc(otherRiderDb, "notifications/rider-order-delivered"),
       makeNotification("customer-1", {
         itemId: "rider-order",
         title: "Order delivered",
@@ -587,147 +754,76 @@ describe("rider delivery access", () => {
       }),
     );
     await assertSucceeds(completionBatch.commit());
-    await assertFails(updateDoc(riderOrderRef, { total: 100 }));
+    const completedOrder = await assertSucceeds(getDoc(otherRiderOrderRef));
+    assert.equal(completedOrder.data().status, "Completed");
+    assert.equal(completedOrder.data().completedBy, "rider-2");
+    assert.equal(
+      completedOrder.data().completedAt.toMillis(),
+      completedOrder.data().deliveredAt.toMillis(),
+    );
     await assertFails(
-      updateDoc(riderOrderRef, { assignedRiderId: "rider-2" }),
+      updateDoc(otherRiderOrderRef, {
+        status: "Out for Delivery",
+        pickedUpAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
     );
   });
 
-  it("denies riders access to unassigned orders and unrelated notifications", async () => {
+  it("blocks non-riders and ineligible orders", async () => {
     await testEnv.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore(), "orders/rider-order"), riderOrder);
-      await setDoc(doc(context.firestore(), "orders/rider-own-order"), {
-        customerId: "rider-1",
+      await setDoc(doc(context.firestore(), "orders/rider-takeout"), {
+        customerId: "customer-1",
+        orderType: "takeout",
+        status: "Ready",
+      });
+      await setDoc(doc(context.firestore(), "orders/rider-cancelled-delivery"), {
+        customerId: "customer-1",
         orderType: "delivery",
-        status: "Completed",
+        status: "Cancelled",
       });
     });
 
     const riderDb = testEnv.authenticatedContext("rider-1").firestore();
+    const otherCustomerDb = testEnv.authenticatedContext("customer-2").firestore();
 
     await assertFails(
       getDoc(doc(riderDb, "orders/order-1")),
     );
     await assertFails(
-      getDoc(doc(riderDb, "orders/rider-own-order")),
+      getDoc(doc(riderDb, "orders/rider-takeout")),
+    );
+    await assertFails(
+      getDoc(doc(riderDb, "orders/rider-cancelled-delivery")),
+    );
+    await assertFails(
+      updateDoc(doc(riderDb, "orders/rider-takeout"), {
+        status: "Out for Delivery",
+        pickedUpAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(riderDb, "orders/rider-order"), {
+        assignedRiderId: "rider-2",
+      }),
+    );
+    await assertFails(
+      getDoc(doc(otherCustomerDb, "orders/rider-order")),
+    );
+    await assertFails(
+      updateDoc(doc(otherCustomerDb, "orders/rider-order"), {
+        status: "Out for Delivery",
+        pickedUpAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
     );
     await assertFails(
       setDoc(
         doc(riderDb, "notifications/unrelated"),
         makeNotification("customer-1"),
       ),
-    );
-  });
-});
-
-describe("staff and admin rider assignment", () => {
-  const deliveryOrder = {
-    customerId: "customer-1",
-    orderType: "delivery",
-    status: "Pending",
-    paymentMethod: "qr",
-    paymentStatus: "pending_verification",
-    paymentReference: "1234567890123",
-    paymentProofUrl: "https://example.test/receipt.png",
-    items: [{ id: "coffee", quantity: 1, price: 4 }],
-    total: 4,
-  };
-
-  it("assigns and reassigns only on-duty riders and preserves GCash fields", async () => {
-    await testEnv.withSecurityRulesDisabled(async (context) => {
-      const db = context.firestore();
-      await Promise.all([
-        setDoc(doc(db, "users/rider-1"), {
-          role: "rider",
-          Name: "Casey Rider",
-          isAvailable: true,
-        }, { merge: true }),
-        setDoc(doc(db, "users/rider-2"), {
-          role: "rider",
-          Name: "Taylor Rider",
-          isAvailable: true,
-        }, { merge: true }),
-        setDoc(doc(db, "orders/dispatch-order"), deliveryOrder),
-        setDoc(doc(db, "orders/picked-up-order"), {
-          ...deliveryOrder,
-          status: "Out for Delivery",
-          assignedRiderId: "rider-1",
-          assignedRiderName: "Casey Rider",
-          pickedUpAt: Timestamp.fromMillis(2000),
-        }),
-      ]);
-    });
-
-    const staffDb = testEnv.authenticatedContext("staff-1").firestore();
-    const assignBatch = writeBatch(staffDb);
-    assignBatch.update(doc(staffDb, "orders/dispatch-order"), {
-      assignedRiderId: "rider-1",
-      assignedRiderName: "Casey Rider",
-      assignedAt: serverTimestamp(),
-      status: "Ready for Delivery",
-    });
-    assignBatch.set(
-      doc(staffDb, "notifications/rider-assignment-alert"),
-      makeNotification("rider-1", {
-        itemId: "dispatch-order",
-        title: "New delivery assigned",
-        message: "Order dispatch-order has been assigned to you.",
-      }),
-    );
-    assignBatch.set(
-      doc(staffDb, "notifications/customer-assignment-alert"),
-      makeNotification("customer-1", {
-        itemId: "dispatch-order",
-        title: "Delivery rider assigned",
-        message: "Casey Rider has been assigned to deliver your order.",
-      }),
-    );
-    await assertSucceeds(assignBatch.commit());
-
-    const assignedOrder = await assertSucceeds(
-      getDoc(doc(staffDb, "orders/dispatch-order")),
-    );
-    assert.equal(assignedOrder.data().status, "Ready for Delivery");
-    assert.equal(assignedOrder.data().paymentStatus, "pending_verification");
-    assert.equal(assignedOrder.data().paymentReference, "1234567890123");
-
-    const adminDb = testEnv.authenticatedContext("admin-1").firestore();
-    const reassignBatch = writeBatch(adminDb);
-    reassignBatch.update(doc(adminDb, "orders/dispatch-order"), {
-      assignedRiderId: "rider-2",
-      assignedRiderName: "Taylor Rider",
-      assignedAt: serverTimestamp(),
-    });
-    reassignBatch.set(
-      doc(adminDb, "notifications/rider-reassignment-alert"),
-      makeNotification("rider-2", {
-        itemId: "dispatch-order",
-        title: "New delivery assigned",
-        message: "Order dispatch-order has been assigned to you.",
-      }),
-    );
-    reassignBatch.set(
-      doc(adminDb, "notifications/customer-reassignment-alert"),
-      makeNotification("customer-1", {
-        itemId: "dispatch-order",
-        title: "Delivery rider assigned",
-        message: "Taylor Rider has been assigned to deliver your order.",
-      }),
-    );
-    await assertSucceeds(reassignBatch.commit());
-    await assertFails(
-      updateDoc(doc(adminDb, "orders/picked-up-order"), {
-        assignedRiderId: "rider-2",
-        assignedRiderName: "Taylor Rider",
-        assignedAt: serverTimestamp(),
-      }),
-    );
-    await assertFails(
-      updateDoc(doc(adminDb, "orders/dispatch-order"), {
-        assignedRiderId: "rider-3",
-        assignedRiderName: "Jordan Rider",
-        assignedAt: serverTimestamp(),
-      }),
     );
   });
 });

@@ -12,7 +12,7 @@ import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
 import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
-import { getEffectiveRole } from "../utils/userRole";
+import { getEffectiveRole, getWorkspaceRoleLabel } from "../utils/userRole";
 import "../styles/AdminReviews.css";
 import "../styles/AdminMonthlyRecords.css";
 import "../styles/AdminSidebar.css";
@@ -577,14 +577,12 @@ function AdminMonthlyRecords() {
   };
 
   const monthLabel = getMonthLabel(selectedMonth);
-  const profileRoleLabel = verifiedRole === "admin"
-    ? "Admin"
-    : verifiedRole === "staff"
-      ? "Staff"
-      : loading
-        ? "Verifying..."
-        : "Role unavailable";
-  const displayProfileName = profileName || "Cafe Admin";
+  const profileRoleLabel = getWorkspaceRoleLabel(verifiedRole)
+    || (loading ? "Verifying..." : "Role unavailable");
+  const displayProfileName = profileName
+    || auth.currentUser?.displayName
+    || auth.currentUser?.email
+    || "";
   const weeklyPrintRange = selectedWeek
     ? formatWeekPrintRange(
       selectedWeek.startDateKey,
@@ -616,7 +614,7 @@ function AdminMonthlyRecords() {
         className={`admin-reviews-sidebar ${
           mobileNavigationOpen ? "is-open" : ""
         }`}
-        aria-label="Admin navigation"
+        aria-label={`${getWorkspaceRoleLabel(verifiedRole) || "Café Owner"} navigation`}
       >
         <NavLink
           to="/admin/monthly-records"
@@ -628,7 +626,9 @@ function AdminMonthlyRecords() {
           </span>
           <span>
             <strong>Cactus Café</strong>
-            <small>ADMIN WORKSPACE</small>
+            <small>
+              {(getWorkspaceRoleLabel(verifiedRole) || "Café Owner").toUpperCase()} WORKSPACE
+            </small>
           </span>
         </NavLink>
 

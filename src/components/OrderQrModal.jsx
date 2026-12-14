@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 
-import { buildOrderQrValue } from "../utils/orderQr";
+import {
+  buildOrderQrValue,
+  getOrderQrInstruction,
+  getOrderTypeLabel,
+} from "../utils/orderQr";
 import "../styles/OrderQrModal.css";
-
-const getFulfillmentLabel = (order) => {
-  const types = [order?.orderType, order?.fulfillmentType]
-    .map((type) => String(type || "").trim().toLowerCase());
-  return types.includes("delivery") ? "Delivery" : "Pickup";
-};
 
 function OrderQrModal({ order, onClose }) {
   const [downloading, setDownloading] = useState(false);
@@ -157,10 +155,13 @@ function OrderQrModal({ order, onClose }) {
             title={`QR code for order ${order.id}`}
           />
         </div>
+        <p className="order-qr-instruction">
+          {getOrderQrInstruction(order)}
+        </p>
         <p className="order-qr-id-label">ORDER ID</p>
         <code className="order-qr-id">{order.id}</code>
         <span className="order-qr-fulfillment">
-          {getFulfillmentLabel(order)}
+          {getOrderTypeLabel(order)}
         </span>
         {downloadError && (
           <p className="order-qr-error" role="alert">{downloadError}</p>

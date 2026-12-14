@@ -22,3 +22,15 @@ export function getEffectiveRole(profile) {
 
   return null;
 }
+
+export function getWorkspaceRoleLabel(role) {
+  if (role === "admin") {
+    return "Café Owner";
+  }
+
+  if (role === "staff") {
+    return "Café Staff";
+  }
+
+  return null;
+}

@@ -1,3 +1,48 @@
+export const normalizeOrderType = (value) => {
+  const normalizedType = String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+
+  if (normalizedType === "delivery") return "delivery";
+  if (["takeout", "takeaway", "pickup"].includes(normalizedType)) {
+    return "takeout";
+  }
+  if (normalizedType === "dinein") return "dine-in";
+  return null;
+};
+
+export function getOrderFulfillmentType(orderOrType) {
+  const values = orderOrType && typeof orderOrType === "object"
+    ? [
+      orderOrType.orderType,
+      orderOrType.fulfillmentType,
+      orderOrType.order_type,
+      orderOrType.fulfillment_type,
+    ]
+    : [orderOrType];
+
+  return values.map(normalizeOrderType).find(Boolean) || "delivery";
+}
+
+export function getOrderTypeLabel(orderOrType) {
+  const labels = {
+    delivery: "Delivery",
+    takeout: "Take-Out",
+    "dine-in": "Dine-In",
+  };
+  return labels[getOrderFulfillmentType(orderOrType)];
+}
+
+export function getOrderQrInstruction(orderOrType) {
+  const instructions = {
+    delivery: "Present this QR to your rider at delivery drop-off.",
+    takeout: "Present this QR to café staff at pickup counter.",
+    "dine-in": "Present this QR to café staff at the counter or table.",
+  };
+  return instructions[getOrderFulfillmentType(orderOrType)];
+}
+
 const cleanOrderId = (value, { allowSpaces = false } = {}) => {
   if (typeof value !== "string") return null;
 

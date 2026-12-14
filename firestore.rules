@@ -416,13 +416,14 @@ service cloud.firestore {
     function validRiderDeliveryOrderChange(before, after) {
       let changed = after.diff(before).affectedKeys();
       return isRider()
-        && before.orderType == "delivery"
-        && before.assignedRiderId == request.auth.uid
-        && after.assignedRiderId == request.auth.uid
+        && isDeliveryOrderData(before)
+        && isDeliveryOrderData(after)
         && changed.hasOnly([
           "status",
           "pickedUpAt",
           "deliveredAt",
+          "completedAt",
+          "completedBy",
           "deliveryNotes",
           "updatedAt"
         ])
@@ -454,7 +455,28 @@ service cloud.firestore {
           )
           || (
             before.status == "Out for Delivery"
-            && after.status in ["Delivered", "Completed"]
+            && after.status == "Completed"
+            && changed.hasAll([
+              "status",
+              "deliveredAt",
+              "completedAt",
+              "completedBy"
+            ])
+            && changed.hasOnly([
+              "status",
+              "deliveredAt",
+              "completedAt",
+              "completedBy",
+              "deliveryNotes",
+              "updatedAt"
+            ])
+            && after.deliveredAt == request.time
+            && after.completedAt == request.time
+            && after.completedBy == request.auth.uid
+          )
+          || (
+            before.status == "Out for Delivery"
+            && after.status == "Delivered"
             && changed.hasAll(["status", "deliveredAt"])
             && changed.hasOnly([
               "status",
@@ -494,13 +516,15 @@ service cloud.firestore {
         ).data.status != getAfter(
           /databases/$(database)/documents/orders/$(data.itemId)
         ).data.status
-        && validRiderDeliveryOrderChange(
-          get(
-            /databases/$(database)/documents/orders/$(data.itemId)
-          ).data,
-          getAfter(
-            /databases/$(database)/documents/orders/$(data.itemId)
-          ).data
+        && (
+          validRiderDeliveryOrderChange(
+            get(
+              /databases/$(database)/documents/orders/$(data.itemId)
+            ).data,
+            getAfter(
+              /databases/$(database)/documents/orders/$(data.itemId)
+            ).data
+          )
         );
     }
 
@@ -754,7 +778,7 @@ service cloud.firestore {
         ])
         && order.keys().size() == (
           14
-          + (orderRequest.orderType == "delivery" ? 3 : 0)
+          + (orderRequest.orderType == "delivery" ? 4 : 0)
           + (orderRequest.keys().hasAny(["deliveryLocation"]) ? 1 : 0)
           + (paymentSelection.method == "cash" ? 1 : 0)
           + (
@@ -813,6 +837,7 @@ service cloud.firestore {
             ? (
               order.deliveryBarangay == orderRequest.deliveryBarangay
               && order.deliveryFee == orderRequest.deliveryFee
+              && order.assignedRiderId == null
               && order.itemsSubtotal is number
               && order.itemsSubtotal >= 0
               && order.total == order.itemsSubtotal + order.deliveryFee
@@ -1659,9 +1684,21 @@ service cloud.firestore {
     }
 
     function validOperationalOrderStatusUpdate(orderId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let initializeLegacyClaimQueue = changed.hasAny(["assignedRiderId"])
+        && !resource.data.keys().hasAny(["assignedRiderId"])
+        && request.resource.data.assignedRiderId == null
+        && request.resource.data.status == "Ready"
+        && isDeliveryOrderData(resource.data);
       return isAdminOrStaff()
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(["status"])
+        && (
+          changed.hasOnly(["status"])
+          || (
+            changed.hasOnly(["status", "assignedRiderId"])
+            && changed.hasAll(["status", "assignedRiderId"])
+            && initializeLegacyClaimQueue
+          )
+        )
         && (
           request.resource.data.status in [
             "Pending",
@@ -1681,69 +1718,36 @@ service cloud.firestore {
         );
     }
 
-    function isOnDutyRider(riderId, riderName) {
-      return riderId is string
-        && riderId.size() > 0
-        && riderId.matches("[^/]+")
-        && validText(riderName, 120)
-        && exists(
-          /databases/$(database)/documents/users/$(riderId)
-        )
-        && get(
-          /databases/$(database)/documents/users/$(riderId)
-        ).data.get("role", null) == "rider"
-        && get(
-          /databases/$(database)/documents/users/$(riderId)
-        ).data.get("Name", null) == riderName
-        && get(
-          /databases/$(database)/documents/users/$(riderId)
-        ).data.get("isAvailable", false) == true;
+    function validLegacyDeliveryClaimInitialization() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return isAdminOrStaff()
+        && !resource.data.keys().hasAny(["assignedRiderId"])
+        && resource.data.get("status", null) == "Ready"
+        && isDeliveryOrderData(resource.data)
+        && changed.hasOnly(["assignedRiderId"])
+        && changed.hasAll(["assignedRiderId"])
+        && request.resource.data.assignedRiderId == null;
     }
 
-    function validRiderAssignmentUpdate() {
-      let changed = request.resource.data.diff(resource.data).affectedKeys();
-      let previousStatus = resource.data.get("status", "Pending");
-      return isAdminOrStaff()
-        && (
-          resource.data.get("orderType", null) == "delivery"
-          || resource.data.get("fulfillmentType", null) == "delivery"
-        )
-        && isOnDutyRider(
-          request.resource.data.get("assignedRiderId", null),
-          request.resource.data.get("assignedRiderName", null)
-        )
-        && changed.hasOnly([
-          "assignedRiderId",
-          "assignedRiderName",
-          "assignedAt",
-          "status"
-        ])
-        && changed.hasAll(["assignedRiderId", "assignedAt"])
-        && request.resource.data.assignedAt == request.time
-        && (
-          !resource.data.keys().hasAny(["pickedUpAt"])
-          || resource.data.get("pickedUpAt", null) == null
-        )
-        && previousStatus in [
-          "Pending",
-          "Confirmed",
-          "Preparing",
-          "Ready",
-          "Ready for Pickup",
-          "Ready for Delivery"
-        ]
-        && (
-          (
-            previousStatus in ["Pending", "Preparing"]
-            && changed.hasAny(["status"])
-            && request.resource.data.status == "Ready for Delivery"
-          )
-          || (
-            !(previousStatus in ["Pending", "Preparing"])
-            && !changed.hasAny(["status"])
-            && request.resource.data.status == previousStatus
-          )
-        );
+    function isDeliveryType(value) {
+      return value in ["delivery", "Delivery", "DELIVERY"];
+    }
+
+    function isDeliveryOrderData(order) {
+      return isDeliveryType(order.get("orderType", null))
+        || isDeliveryType(order.get("fulfillmentType", null))
+        || isDeliveryType(order.get("deliveryType", null));
+    }
+
+    function isRiderReadableDeliveryStatus(status) {
+      return status in [
+        "Ready",
+        "Ready for Pickup",
+        "Ready for Delivery",
+        "Out for Delivery",
+        "Delivered",
+        "Completed"
+      ];
     }
 
     function validCashPaymentUpdate() {
@@ -2415,25 +2419,30 @@ service cloud.firestore {
       allow read: if request.auth != null
         && ((resource.data.customerId == request.auth.uid && !isRider())
           || (
-            resource.data.assignedRiderId == request.auth.uid
-            && isRider()
+            isRider()
+            && isDeliveryOrderData(resource.data)
+            && isRiderReadableDeliveryStatus(
+              resource.data.get("status", null)
+            )
           )
           || isAdminOrStaff());
 
-      allow update: if isAdminOrStaff()
-        && (
-          validQrPaymentStatusUpdate()
-          || validOperationalOrderStatusUpdate(orderId)
-          || validRiderAssignmentUpdate()
-          || validCashPaymentUpdate()
-          || validDeliveryArrivalUpdate()
-          || validWaitingFeeUpdate()
-          || validUnreachableOrderUpdate()
-          || validDeliveryProofUpdate()
-        )
-        || validRiderDeliveryOrderChange(
+      allow update: if validRiderDeliveryOrderChange(
           resource.data,
           request.resource.data
+        )
+        || (
+          isAdminOrStaff()
+          && (
+            validQrPaymentStatusUpdate()
+            || validOperationalOrderStatusUpdate(orderId)
+            || validLegacyDeliveryClaimInitialization()
+            || validCashPaymentUpdate()
+            || validDeliveryArrivalUpdate()
+            || validWaitingFeeUpdate()
+            || validUnreachableOrderUpdate()
+            || validDeliveryProofUpdate()
+          )
         );
       allow delete: if isAdmin();
     }

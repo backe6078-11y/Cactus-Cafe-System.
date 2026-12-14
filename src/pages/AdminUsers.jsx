@@ -20,7 +20,8 @@ import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
 import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
-import { getEffectiveRole } from "../utils/userRole";
+import { deduplicateCustomerAccounts } from "../utils/customerAccounts";
+import { getEffectiveRole, getWorkspaceRoleLabel } from "../utils/userRole";
 import {
   blockPhone,
   listBlockedPhones,
@@ -56,6 +57,7 @@ const formatDate = (timestamp) => {
 };
 
 const getUserName = (user) =>
+  user.Name ||
   user.name ||
   user.fullName ||
   user.displayName ||
@@ -88,6 +90,7 @@ const getCustomerName = (user) => {
     user.firstName,
     user.middleInitial,
     user.lastName,
+    user.Name,
   ]
     .map((part) => String(part || "").trim())
     .filter(Boolean)
@@ -380,7 +383,9 @@ function AdminUsers() {
   }, []);
 
   const customerUsers = useMemo(
-    () => users.filter((user) => getUserRole(user) === "customer"),
+    () => deduplicateCustomerAccounts(
+      users.filter((user) => getUserRole(user) === "customer"),
+    ),
     [users],
   );
   const customersByPhone = useMemo(
@@ -637,14 +642,12 @@ function AdminUsers() {
     }
   };
 
-  const profileRoleLabel = verifiedRole === "admin"
-    ? "Admin"
-    : verifiedRole === "staff"
-      ? "Staff"
-      : loading
-        ? "Verifying..."
-        : "Role unavailable";
-  const displayProfileName = profileName || "Cafe Admin";
+  const profileRoleLabel = getWorkspaceRoleLabel(verifiedRole)
+    || (loading ? "Verifying..." : "Role unavailable");
+  const displayProfileName = profileName
+    || auth.currentUser?.displayName
+    || auth.currentUser?.email
+    || "";
 
   const handleUnblockPhone = async (phone) => {
     if (!window.confirm(`Unblock ${phone} and allow it to be used again?`)) {
@@ -889,7 +892,7 @@ function AdminUsers() {
         className={`admin-users-sidebar${
           mobileNavigationOpen ? " is-open" : ""
         }`}
-        aria-label="Admin navigation"
+        aria-label={`${getWorkspaceRoleLabel(verifiedRole) || "Café Owner"} navigation`}
       >
         <NavLink
           to="/admin/monthly-records"
@@ -899,7 +902,9 @@ function AdminUsers() {
           <span className="admin-users-brand-mark" aria-hidden="true">C</span>
           <span>
             <strong>Cactus Café</strong>
-            <small>ADMIN WORKSPACE</small>
+            <small>
+              {(getWorkspaceRoleLabel(verifiedRole) || "Café Owner").toUpperCase()} WORKSPACE
+            </small>
           </span>
         </NavLink>
 

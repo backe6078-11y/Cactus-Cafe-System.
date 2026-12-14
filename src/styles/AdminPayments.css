@@ -188,6 +188,10 @@
   backdrop-filter: blur(14px);
 }
 
+.payments-topbar .workspace-profile-badge {
+  margin-left: auto;
+}
+
 .payments-breadcrumb {
   display: flex;
   align-items: center;
@@ -199,24 +203,6 @@
 .payments-breadcrumb strong {
   color: var(--payments-ink);
   font-weight: 750;
-}
-
-.payments-admin-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  border: 1px solid var(--payments-border);
-  border-radius: 999px;
-  background: #fff;
-  color: #59675e;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.payments-admin-chip span {
-  color: var(--payments-green);
-  font-size: 8px;
 }
 
 .payments-content {
@@ -1465,10 +1451,6 @@
     justify-content: flex-start;
   }
 
-  .payments-admin-chip {
-    margin-left: auto;
-  }
-
   .payments-content {
     padding-top: 30px;
   }
@@ -1484,15 +1466,6 @@
   .payments-breadcrumb {
     gap: 6px;
     font-size: 10px;
-  }
-
-  .payments-admin-chip {
-    padding: 8px;
-    font-size: 0;
-  }
-
-  .payments-admin-chip span {
-    font-size: 8px;
   }
 
   .payments-content {

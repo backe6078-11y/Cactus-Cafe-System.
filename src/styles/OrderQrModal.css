@@ -81,6 +81,14 @@
   height: auto;
 }
 
+.order-qr-instruction {
+  max-width: 32ch;
+  margin: 12px 0 0;
+  color: #53665b;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
 .order-qr-id-label {
   margin: 17px 0 5px;
   color: #77847a;

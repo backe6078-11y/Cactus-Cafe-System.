@@ -1494,17 +1494,26 @@ function ReservationsPage() {
                   {paymentProofFileName ? "Replace screenshot" : "Choose screenshot"}
                 </button>
                 <span
-                  className="reservation-upload-status"
+                  className={`reservation-upload-status${paymentProofBusy ? " is-processing" : ""}`}
                   id="reservation-payment-proof-status"
                   role="status"
+                  aria-live="polite"
                 >
                   {paymentProofBusy
-                    ? "Preparing screenshot…"
+                    ? (
+                      <>
+                        <span
+                          className="reservation-payment-spinner"
+                          aria-hidden="true"
+                        />
+                        Processing screenshot…
+                      </>
+                    )
                     : paymentProofFileName
                       ? paymentProofFileName
                       : "No screenshot selected"}
                 </span>
-                {paymentProofFileName && (
+                {paymentProofFileName && !paymentProofBusy && (
                   <span className="reservation-upload-ready">
                     Ready to upload
                   </span>
@@ -1530,9 +1539,6 @@ function ReservationsPage() {
                           ? "Couldn't detect a 13-digit reference. Enter it from your receipt."
                           : "Automatic scan couldn't read the screenshot. Enter the reference manually."}
                 </small>
-              )}
-              {paymentProofBusy && (
-                <small role="status">Preparing payment screenshot…</small>
               )}
               {paymentProofError && (
                 <small className="reservation-payment-proof-error" role="alert">

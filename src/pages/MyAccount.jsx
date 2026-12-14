@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { doc, getDoc } from "firebase/firestore";
 import { useNavigate } from "react-router-dom";
 
@@ -21,6 +21,8 @@ import {
   normalizePHPhone,
   PH_PHONE_VALIDATION_ERROR,
 } from "../utils/phoneUtils.js";
+import { playNotificationChime } from "../utils/notificationChime";
+import { markCustomerNotificationsAsRead } from "../services/notificationService";
 import { getEffectiveRole } from "../utils/userRole";
 import "../styles/MyAccount.css";
 
@@ -270,7 +272,13 @@ const getCredentialErrorMessage = (errorCode) => {
 
 function MyAccount() {
   const navigate = useNavigate();
-  const { user, role, loading: authLoading, roleError } = useAuth();
+  const {
+    user,
+    role,
+    loading: authLoading,
+    roleError,
+    setCustomerPageNotification,
+  } = useAuth();
   const [form, setForm] = useState(EMPTY_PROFILE);
   const [profileDocument, setProfileDocument] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -287,6 +295,18 @@ function MyAccount() {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState("");
   const [cooldownNow, setCooldownNow] = useState(() => Date.now());
+  const lastAccountNoticeKeyRef = useRef("");
+  const accountNoticeSequenceRef = useRef(0);
+  const hasActiveAccountNotice = Boolean(
+    validationError || feedback || credentialMessage || loadError || logoutError,
+  );
+  const accountNoticeKey = [
+    validationError && `validation:${validationError}`,
+    feedback && `feedback:${feedback}`,
+    credentialMessage && `credential:${credentialMessage}`,
+    loadError && `load:${loadError}`,
+    logoutError && `logout:${logoutError}`,
+  ].filter(Boolean).join("|");
   const authenticatedUser = auth.currentUser;
   const savedProfilePhone = getSavedProfilePhone(profileDocument);
   const savedPhoneUpdatedAt = getTimestampDate(profileDocument?.phoneUpdatedAt);
@@ -308,6 +328,52 @@ function MyAccount() {
     typeof authenticatedUser?.displayName === "string"
       ? authenticatedUser.displayName.trim()
       : "";
+
+  useEffect(() => {
+      if (
+        role !== "customer"
+        || !user?.uid
+        || !hasActiveAccountNotice
+      ) {
+        return undefined;
+      }
+
+      const userId = user.uid;
+      setCustomerPageNotification(userId, "account", true);
+      return () => setCustomerPageNotification(userId, "account", false);
+  }, [
+      hasActiveAccountNotice,
+      role,
+      setCustomerPageNotification,
+      user?.uid,
+  ]);
+
+  useEffect(() => {
+    if (role !== "customer" || !user?.uid || !accountNoticeKey) {
+      lastAccountNoticeKeyRef.current = "";
+      return;
+    }
+
+    const noticeIdentity = `${user.uid}:account:${accountNoticeKey}`;
+    if (lastAccountNoticeKeyRef.current === noticeIdentity) return;
+    lastAccountNoticeKeyRef.current = noticeIdentity;
+    accountNoticeSequenceRef.current += 1;
+    void playNotificationChime(
+      `customer:${user.uid}:account:${Date.now()}:${accountNoticeSequenceRef.current}`,
+    );
+  }, [accountNoticeKey, role, user?.uid]);
+
+  useEffect(() => {
+      if (role !== "customer" || !user?.uid) return;
+
+      void markCustomerNotificationsAsRead({
+        database: db,
+        userId: user.uid,
+        types: ["account", "profile", "my_account"],
+      }).catch((notificationError) => {
+        console.error("Unable to mark account notifications as read:", notificationError);
+      });
+  }, [role, user?.uid]);
   const profileDisplayName = `${form.firstName} ${form.lastName}`.trim();
   const accountDisplayName = authDisplayName || profileDisplayName;
   const accountEmail =

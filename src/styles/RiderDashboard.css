@@ -1247,6 +1247,134 @@
   outline-offset: 3px;
 }
 
+.rider-delivery-success {
+  position: fixed;
+  z-index: 1100;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  display: grid;
+  width: min(430px, calc(100vw - 24px));
+  grid-template-columns: 48px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 14px;
+  border: 1px solid #cde2d2;
+  border-radius: 17px;
+  background: #fff;
+  box-shadow: 0 16px 42px rgb(25 66 40 / 20%);
+  color: #1b3b2b;
+  animation: rider-delivery-success-enter 240ms ease-out both;
+}
+
+.rider-delivery-success-mark {
+  position: relative;
+  display: grid;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  border: 1px solid #cde2d2;
+  border-radius: 50%;
+  background: #eff8f1;
+  color: #28734a;
+  font-size: 1.45rem;
+  font-weight: 900;
+}
+
+.rider-delivery-success-mark::before {
+  position: absolute;
+  inset: -5px;
+  border: 2px solid #5b9e70;
+  border-radius: inherit;
+  content: "";
+  animation: rider-delivery-success-ring 620ms ease-out both;
+}
+
+.rider-delivery-success-mark > span {
+  animation: rider-delivery-success-check 360ms 70ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.rider-delivery-success-copy {
+  min-width: 0;
+}
+
+.rider-delivery-success-copy h2 {
+  margin: 0 0 3px;
+  color: #1b3b2b;
+  font-size: 0.96rem;
+  line-height: 1.25;
+}
+
+.rider-delivery-success-copy p {
+  margin: 2px 0 0;
+  color: #58695e;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.rider-delivery-success-copy code {
+  color: #263a2d;
+  font-weight: 800;
+}
+
+.rider-delivery-success-copy .rider-delivery-success-destination {
+  color: #28734a;
+  font-weight: 800;
+}
+
+.rider-delivery-success > button {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: #f1f5f2;
+  color: #536258;
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+
+.rider-delivery-success > button:hover {
+  background: #e5eee7;
+}
+
+@keyframes rider-delivery-success-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes rider-delivery-success-ring {
+  from {
+    opacity: 0.75;
+    transform: scale(0.78);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+@keyframes rider-delivery-success-check {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @media (min-width: 640px) {
   .rider-dashboard {
     padding: 34px 24px 64px;
@@ -1321,6 +1449,7 @@
 
   .rider-header-actions {
     width: 100%;
+    flex: 0 0 auto;
   }
 
   .rider-header-scan {
@@ -1435,7 +1564,15 @@
   .rider-call-button,
   .rider-maps-button,
   .rider-primary-action,
-  .rider-qr-scan-action {
+  .rider-qr-scan-action,
+  .rider-delivery-success,
+  .rider-delivery-success-mark::before,
+  .rider-delivery-success-mark > span {
     transition: none;
+    animation: none;
+  }
+
+  .rider-delivery-success-mark::before {
+    opacity: 0;
   }
 }

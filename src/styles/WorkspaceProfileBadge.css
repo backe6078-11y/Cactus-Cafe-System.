@@ -1,0 +1,55 @@
+.workspace-profile-badge {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 11px;
+  padding-left: 20px;
+  border-left: 1px solid #e6ebe7;
+}
+
+.workspace-profile-badge-avatar {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  background: #eaf4ed;
+  color: #28734a;
+  font-size: 14px;
+  font-weight: 850;
+}
+
+.workspace-profile-badge-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.workspace-profile-badge-copy strong {
+  max-width: 150px;
+  overflow: hidden;
+  color: #1f2d25;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-profile-badge-copy small {
+  color: #748078;
+  font-size: 10px;
+}
+
+@media (max-width: 600px) {
+  .workspace-profile-badge {
+    padding-left: 10px;
+  }
+
+  .workspace-profile-badge-avatar {
+    width: 34px;
+    height: 34px;
+  }
+
+  .workspace-profile-badge-copy {
+    display: none;
+  }
+}

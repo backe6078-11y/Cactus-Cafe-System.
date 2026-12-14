@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { onAuthStateChanged } from "firebase/auth";
 import { QRCodeSVG } from "qrcode.react";
@@ -51,7 +57,11 @@ import {
 import { getDeliveryFeeForBarangay } from "../utils/deliveryFees.js";
 import { isDeliveryAvailable } from "../utils/deliveryAvailability.js";
 import { getManilaDayState } from "../utils/manilaDay.js";
-import { buildOrderQrValue } from "../utils/orderQr";
+import {
+  buildOrderQrValue,
+  getOrderQrInstruction,
+  getOrderTypeLabel,
+} from "../utils/orderQr";
 import {
   DEFAULT_ORDERING_STATUS,
   normalizeOrderingStatus,
@@ -323,6 +333,7 @@ function CheckoutPage() {
   const [phoneConfirmed, setPhoneConfirmed] = useState(false);
   const [phoneConfirmationError, setPhoneConfirmationError] = useState(false);
   const [submittedOrderId, setSubmittedOrderId] = useState("");
+  const [submittedOrderType, setSubmittedOrderType] = useState("");
   const [submittedCustomerName, setSubmittedCustomerName] = useState("");
   const [submittedCustomerPhotoURL, setSubmittedCustomerPhotoURL] =
     useState("");
@@ -341,6 +352,12 @@ function CheckoutPage() {
   const gcashQrCloseRef = useRef(null);
   const phoneInputRef = useRef(null);
   const phoneConfirmationRef = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!submittedOrderId) return;
+
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, [submittedOrderId]);
 
   useEffect(() => {
     const handleOffline = () => setIsOnline(false);
@@ -1431,6 +1448,7 @@ function CheckoutPage() {
         typeof currentUser.photoURL === "string" ? currentUser.photoURL : ""
       );
       setSubmittedAt(new Date());
+      setSubmittedOrderType(orderType);
       setSubmittedOrderId(requestRef.id);
     } catch (error) {
       console.error("Error placing order:", error);
@@ -1511,8 +1529,8 @@ function CheckoutPage() {
             <h1 id="checkout-success-title">Thank you for your order!</h1>
             <p>
               Your request is with the Cactus Café team for review. Keep this
-              Order ID handy for verification, and show the QR below to your
-              delivery rider at drop-off.
+              Order ID handy for verification, and follow the QR instruction
+              below.
             </p>
             <div className="checkout-success-order-id">
               <div className="checkout-success-detail">
@@ -1553,9 +1571,13 @@ function CheckoutPage() {
                   title={`Order ${submittedOrderId}`}
                 />
                 <figcaption>
-                  Present this QR to your rider at delivery drop-off.
+                  {getOrderQrInstruction(submittedOrderType)}
                 </figcaption>
               </figure>
+              <div className="checkout-success-detail">
+                <span>Order Type</span>
+                <strong>{getOrderTypeLabel(submittedOrderType)}</strong>
+              </div>
               <div className="checkout-success-detail">
                 <span>Customer Name</span>
                 <div className="checkout-success-customer">
@@ -2398,7 +2420,7 @@ function CheckoutPage() {
                               aria-live="polite"
                             >
                               {receiptOcrStatus === "scanning"
-                                ? "Scanning receipt for GCash reference number..."
+                                ? "Reading GCash reference number from receipt..."
                                 : receiptOcrStatus === "auto_filled"
                                   ? "Auto-filled from screenshot—please double-check before confirming."
                                   : receiptOcrStatus === "manual_kept"
@@ -2450,10 +2472,18 @@ function CheckoutPage() {
                             )}
                           {paymentProofUrl && (
                             <div className="gcash-receipt-preview">
-                              <img
-                                src={paymentProofUrl}
-                                alt="Compressed GCash receipt preview"
-                              />
+                              <span
+                                className={`gcash-receipt-image${receiptOcrStatus === "scanning" ? " is-scanning" : ""}`}
+                              >
+                                <img
+                                  src={paymentProofUrl}
+                                  alt="Compressed GCash receipt preview"
+                                />
+                                <span
+                                  className="gcash-receipt-scan-overlay"
+                                  aria-hidden="true"
+                                />
+                              </span>
                               <button
                                 type="button"
                                 className="gcash-remove-button"

@@ -10,6 +10,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 
 import { auth, db } from "../services/firebase";
+import { normalizeEmailAddress } from "../utils/email";
 import { getEffectiveRole } from "../utils/userRole";
 import {
   clearPendingEmailVerificationReturnTo,
@@ -41,12 +42,48 @@ export function AuthProvider({ children }) {
   const [role, setRole] = useState(null);
   const [loading, setLoading] = useState(true);
   const [roleError, setRoleError] = useState("");
+  const [customerPageNotifications, setCustomerPageNotifications] = useState({});
 
   const clearVerificationReturnTo = useCallback(() => {
     setUser((currentUser) => currentUser
       ? { ...currentUser, emailVerificationReturnTo: "" }
       : currentUser);
   }, []);
+
+  const setCustomerPageNotification = useCallback(
+    (userId, section, isActive) => {
+      if (
+        typeof userId !== "string"
+        || !userId
+        || !["account", "reviews"].includes(section)
+      ) {
+        return;
+      }
+
+      setCustomerPageNotifications((currentNotifications) => {
+        const userNotifications = currentNotifications[userId] || {};
+        if (isActive) {
+          if (userNotifications[section]) return currentNotifications;
+          return {
+            ...currentNotifications,
+            [userId]: { ...userNotifications, [section]: true },
+          };
+        }
+
+        if (!userNotifications[section]) return currentNotifications;
+        const nextUserNotifications = { ...userNotifications };
+        delete nextUserNotifications[section];
+        const nextNotifications = { ...currentNotifications };
+        if (Object.keys(nextUserNotifications).length) {
+          nextNotifications[userId] = nextUserNotifications;
+        } else {
+          delete nextNotifications[userId];
+        }
+        return nextNotifications;
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     let isMounted = true;
@@ -75,7 +112,7 @@ export function AuthProvider({ children }) {
 
       setUser({
         uid: currentUser.uid,
-        email: currentUser.email,
+        email: normalizeEmailAddress(currentUser.email),
         displayName:
           typeof currentUser.displayName === "string"
             ? currentUser.displayName
@@ -113,11 +150,9 @@ export function AuthProvider({ children }) {
                 ? profile.name.trim()
                 : "";
           const verifiedEmail = typeof profile.verifiedEmail === "string"
-            ? profile.verifiedEmail.trim().toLowerCase()
+            ? normalizeEmailAddress(profile.verifiedEmail)
             : "";
-          const currentEmail = typeof currentUser.email === "string"
-            ? currentUser.email.trim().toLowerCase()
-            : "";
+          const currentEmail = normalizeEmailAddress(currentUser.email);
           const emailOtpVerified = profile.emailOtpVerified === true
             && Boolean(currentEmail)
             && verifiedEmail === currentEmail;
@@ -131,7 +166,7 @@ export function AuthProvider({ children }) {
 
           setUser((previousUser) => ({
             uid: currentUser.uid,
-            email: currentUser.email,
+            email: normalizeEmailAddress(currentUser.email),
             emailOtpVerified,
             verifiedEmail,
             emailVerificationReturnTo: emailOtpVerified
@@ -196,6 +231,8 @@ export function AuthProvider({ children }) {
         loading,
         roleError,
         clearVerificationReturnTo,
+        customerPageNotifications,
+        setCustomerPageNotification,
       }}
     >
       {children}

@@ -39,6 +39,7 @@ function OrderQrScannerModal({ onClose, onScanOrderId }) {
   const manualInputRef = useRef(null);
   const [cameraError, setCameraError] = useState("");
   const [cameraStarting, setCameraStarting] = useState(true);
+  const [scanVerifying, setScanVerifying] = useState(false);
   const [manualOrderId, setManualOrderId] = useState("");
   const [manualError, setManualError] = useState("");
   const scannerRef = useRef(null);
@@ -110,6 +111,8 @@ function OrderQrScannerModal({ onClose, onScanOrderId }) {
           }
 
           scanHandledRef.current = true;
+          setCameraError("");
+          setScanVerifying(true);
           await stopScanner();
           if (active) callbackRef.current(orderId);
         },
@@ -178,9 +181,25 @@ function OrderQrScannerModal({ onClose, onScanOrderId }) {
 
     setManualError("");
     scanHandledRef.current = true;
-    void stopScanner();
+    setCameraError("");
+    setScanVerifying(true);
+    await stopScanner();
     callbackRef.current(orderId);
   };
+
+  const cameraStatusClass = cameraError
+    ? "is-error"
+    : scanVerifying
+      ? "is-verifying"
+      : cameraStarting
+        ? "is-starting"
+        : "is-scanning";
+  const cameraStatusText = cameraError
+    || (scanVerifying
+      ? "Verifying order..."
+      : cameraStarting
+        ? "Starting camera..."
+        : "Camera ready. Hold the QR code steady inside the frame.");
 
   return (
     <div
@@ -204,8 +223,13 @@ function OrderQrScannerModal({ onClose, onScanOrderId }) {
         >
           ×
         </button>
-        <p className="order-qr-scanner-eyebrow">ORDER LOOKUP</p>
-        <h2 id="order-qr-scanner-title">Scan Order QR</h2>
+        <div className="order-qr-scanner-heading">
+          <span className="order-qr-scanner-brand" aria-hidden="true">C</span>
+          <div>
+            <p className="order-qr-scanner-eyebrow">ORDER LOOKUP</p>
+            <h2 id="order-qr-scanner-title">Scan Order QR</h2>
+          </div>
+        </div>
         <p className="order-qr-scanner-intro">
           Point the back camera at a customer’s Cactus Café Order QR.
         </p>
@@ -215,14 +239,15 @@ function OrderQrScannerModal({ onClose, onScanOrderId }) {
           aria-label="QR camera preview"
         />
         <p
-          className={`order-qr-camera-status${cameraError ? " is-error" : ""}`}
+          className={`order-qr-camera-status ${cameraStatusClass}`}
           role={cameraError ? "alert" : "status"}
           aria-live="polite"
         >
-          {cameraError
-            || (cameraStarting
-              ? "Starting camera..."
-              : "Camera ready. Hold the QR code steady inside the frame.")}
+          <span
+            className="order-qr-camera-status-indicator"
+            aria-hidden="true"
+          />
+          {cameraStatusText}
         </p>
         <form className="order-qr-manual-form" onSubmit={handleManualLookup}>
           <label htmlFor={`${scannerRegionId}-manual`}>

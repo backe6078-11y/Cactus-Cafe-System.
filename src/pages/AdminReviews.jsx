@@ -18,9 +18,10 @@ import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
+import { useAuth } from "../context/Authcontext";
 import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
-import { getEffectiveRole } from "../utils/userRole";
+import { getEffectiveRole, getWorkspaceRoleLabel } from "../utils/userRole";
 import { maskCustomerName } from "../utils/maskCustomerName";
 import { toPublicReview } from "../utils/publicReview";
 import "../styles/AdminReviews.css";
@@ -112,6 +113,12 @@ function ReviewCustomerAvatar({ photoURL, customerName }) {
 
 function AdminReviews() {
   const navigate = useNavigate();
+  const { user: authUser } = useAuth();
+  const profileName = authUser?.displayName
+    || authUser?.email
+    || auth.currentUser?.displayName
+    || auth.currentUser?.email
+    || "";
 
   const [reviews, setReviews] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -412,13 +419,8 @@ function AdminReviews() {
     }
   };
 
-  const profileRoleLabel = userRole === "admin"
-    ? "Admin"
-    : userRole === "staff"
-      ? "Staff"
-      : loading
-        ? "Verifying..."
-        : "Role unavailable";
+  const profileRoleLabel = getWorkspaceRoleLabel(userRole)
+    || (loading ? "Verifying..." : "Role unavailable");
 
   const handleLogout = async () => {
     if (loggingOut) return;
@@ -449,7 +451,7 @@ function AdminReviews() {
         className={`admin-reviews-sidebar ${
           mobileNavigationOpen ? "is-open" : ""
         }`}
-        aria-label="Admin navigation"
+        aria-label={`${getWorkspaceRoleLabel(userRole) || "Café Owner"} navigation`}
       >
         <NavLink
           to="/admin/monthly-records"
@@ -461,7 +463,9 @@ function AdminReviews() {
           </span>
           <span>
             <strong>Cactus Café</strong>
-            <small>ADMIN WORKSPACE</small>
+            <small>
+              {(getWorkspaceRoleLabel(userRole) || "Café Owner").toUpperCase()} WORKSPACE
+            </small>
           </span>
         </NavLink>
 
@@ -549,14 +553,10 @@ function AdminReviews() {
                 className="admin-reviews-profile-avatar"
                 aria-hidden="true"
               >
-                {(auth.currentUser?.displayName || "A")
-                  .slice(0, 1)
-                  .toUpperCase()}
+                {profileName.slice(0, 1).toUpperCase()}
               </span>
               <span className="admin-reviews-profile-copy">
-                <strong>
-                  {auth.currentUser?.displayName || "Cafe Admin"}
-                </strong>
+                <strong>{profileName}</strong>
                 <small>{profileRoleLabel}</small>
               </span>
             </div>

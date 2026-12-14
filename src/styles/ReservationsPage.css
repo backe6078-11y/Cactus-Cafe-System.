@@ -733,6 +733,39 @@
   overflow-wrap: anywhere;
 }
 
+.reservations-page .reservation-upload-status.is-processing {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--reservation-green);
+  font-weight: 700;
+}
+
+.reservations-page .reservation-payment-spinner,
+.reservations-page .reservation-payment-proof > .reservation-receipt-ocr-scanning::before {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: reservation-payment-spinner 0.8s linear infinite;
+}
+
+.reservations-page .reservation-payment-spinner {
+  display: inline-block;
+}
+
+.reservations-page .reservation-payment-proof > .reservation-receipt-ocr-scanning {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.reservations-page .reservation-payment-proof > .reservation-receipt-ocr-scanning::before {
+  content: "";
+}
+
 .reservations-page .reservation-upload-ready {
   padding: 4px 8px;
   border-radius: 999px;
@@ -763,6 +796,12 @@
 .reservations-page .reservation-payment-proof > .reservation-payment-proof-error {
   color: var(--reservation-error-text);
   font-weight: 700;
+}
+
+@keyframes reservation-payment-spinner {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .reservations-page .reservation-receipt-preview {
@@ -1087,5 +1126,11 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .reservations-page .reservation-payment-spinner,
+  .reservations-page .reservation-receipt-ocr-scanning::before {
+    animation: none;
+    border-right-color: currentColor;
   }
 }

@@ -11,6 +11,10 @@ import { useAuth } from "../context/Authcontext";
 import { useCart } from "../context/CartContext";
 import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
+import {
+  installNotificationChimeUnlock,
+  playNotificationChime,
+} from "../utils/notificationChime";
 import CartPanel from "./CartPanel";
 import "../styles/Navigation.css";
 
@@ -69,35 +73,43 @@ const getAccountInitials = (name) => {
   return `${firstInitial}${lastInitial}`.toUpperCase();
 };
 
-function AccountAvatar({ user }) {
+function AccountAvatar({ user, hasNotification }) {
   const [failedImageUrl, setFailedImageUrl] = useState("");
   const imageUrl =
     typeof user?.photoURL === "string" ? user.photoURL.trim() : "";
   const initials = getAccountInitials(user?.displayName);
 
   return (
-    <span className="navbar-account-avatar" aria-hidden="true">
-      {imageUrl && failedImageUrl !== imageUrl ? (
-        <img
-          src={imageUrl}
-          alt=""
-          referrerPolicy="no-referrer"
-          onError={() => setFailedImageUrl(imageUrl)}
+    <span className="navbar-account-avatar-wrap">
+      <span className="navbar-account-avatar" aria-hidden="true">
+        {imageUrl && failedImageUrl !== imageUrl ? (
+          <img
+            src={imageUrl}
+            alt=""
+            referrerPolicy="no-referrer"
+            onError={() => setFailedImageUrl(imageUrl)}
+          />
+        ) : initials ? (
+          <span>{initials}</span>
+        ) : (
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="12" cy="8" r="3.5" />
+            <path d="M5.5 20a6.5 6.5 0 0 1 13 0" />
+          </svg>
+        )}
+      </span>
+      {hasNotification && (
+        <span
+          className="customer-live-dot customer-live-dot--avatar"
+          aria-hidden="true"
         />
-      ) : initials ? (
-        <span>{initials}</span>
-      ) : (
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <circle cx="12" cy="8" r="3.5" />
-          <path d="M5.5 20a6.5 6.5 0 0 1 13 0" />
-        </svg>
       )}
     </span>
   );
@@ -122,7 +134,13 @@ function OutForDeliveryToast({ notification, onDismiss }) {
         </svg>
       </span>
       <div className="delivery-status-toast-copy">
-        <span>OUT FOR DELIVERY</span>
+        <span className="delivery-status-toast-status">
+          <span
+            className="customer-live-dot customer-live-dot--toast"
+            aria-hidden="true"
+          />
+          OUT FOR DELIVERY
+        </span>
         <strong>Your order is on the way</strong>
         <p>{notification.message}</p>
         <small>Order {notification.orderId}</small>
@@ -149,18 +167,25 @@ function Navigation() {
     userId: null,
     order: null,
     reservation: null,
+    review: false,
+    account: false,
+    general: false,
   });
   const [deliveryToasts, setDeliveryToasts] = useState([]);
   const accountMenuRef = useRef(null);
   const accountTriggerRef = useRef(null);
   const mobileAccountTriggerRef = useRef(null);
   const cartButtonRef = useRef(null);
-  const notificationAudioContextRef = useRef(null);
-  const notificationSoundUnlockedRef = useRef(false);
   const seenDeliveryNotificationsRef = useRef(new Set());
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { user, role, loading, roleError } = useAuth();
+  const {
+    user,
+    role,
+    loading,
+    roleError,
+    customerPageNotifications,
+  } = useAuth();
   const userId = user?.uid;
   const homePath = user ? "/customer" : "/";
   const { cart, totalItems, cartChangeKey } = useCart();
@@ -182,89 +207,47 @@ function Navigation() {
     role === "customer"
     && unreadNotifications.userId === userId
     && Boolean(unreadNotifications.reservation);
-  const profileNotificationTone =
-    hasUnreadOrderNotifications || hasUnreadReservationNotifications
-      ? unreadNotifications.order === "negative"
-        || unreadNotifications.reservation === "negative"
-        ? "negative"
-        : "positive"
-      : null;
-
-  const playNotificationChime = useCallback(() => {
-    const audioContext = notificationAudioContextRef.current;
-    if (
-      !window.matchMedia("(max-width: 767px)").matches
-      || !notificationSoundUnlockedRef.current
-      || audioContext?.state !== "running"
-    ) {
-      return;
-    }
-
-    const notes = [
-      { frequency: 880, startOffset: 0 },
-      { frequency: 1174.66, startOffset: 0.11 },
-    ];
-
-    notes.forEach(({ frequency, startOffset }) => {
-      const startAt = audioContext.currentTime + startOffset;
-      const oscillator = audioContext.createOscillator();
-      const gain = audioContext.createGain();
-      oscillator.type = "sine";
-      oscillator.frequency.setValueAtTime(frequency, startAt);
-      gain.gain.setValueAtTime(0.0001, startAt);
-      gain.gain.exponentialRampToValueAtTime(0.035, startAt + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.19);
-      oscillator.connect(gain);
-      gain.connect(audioContext.destination);
-      oscillator.start(startAt);
-      oscillator.stop(startAt + 0.2);
-    });
-  }, []);
+  const hasUnreadReviewNotifications =
+    role === "customer"
+    && (
+      (
+        unreadNotifications.userId === userId
+        && unreadNotifications.review
+      )
+      || Boolean(customerPageNotifications?.[userId]?.reviews)
+    );
+  const hasUnreadAccountNotifications =
+    role === "customer"
+    && (
+      (
+        unreadNotifications.userId === userId
+        && unreadNotifications.account
+      )
+      || Boolean(customerPageNotifications?.[userId]?.account)
+    );
+  const hasAnyCustomerNotification =
+    role === "customer"
+    && Boolean(userId)
+    && (
+      (
+        unreadNotifications.userId === userId
+        && Boolean(
+          unreadNotifications.order
+          || unreadNotifications.reservation
+          || unreadNotifications.review
+          || unreadNotifications.account
+          || unreadNotifications.general
+        )
+      )
+      || Boolean(customerPageNotifications?.[userId]?.reviews)
+      || Boolean(customerPageNotifications?.[userId]?.account)
+      || deliveryToasts.some((toast) => toast.userId === userId)
+    );
 
   useEffect(() => {
     if (loading || role !== "customer" || !userId) return undefined;
 
-    let active = true;
-    const unlockNotificationSound = () => {
-      if (!window.matchMedia("(max-width: 767px)").matches) return;
-
-      const AudioContextConstructor =
-        window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextConstructor) return;
-
-      let audioContext;
-      try {
-        audioContext = notificationAudioContextRef.current;
-        if (!audioContext || audioContext.state === "closed") {
-          audioContext = new AudioContextConstructor();
-          notificationAudioContextRef.current = audioContext;
-        }
-
-        if (audioContext.state === "running") {
-          notificationSoundUnlockedRef.current = true;
-          return;
-        }
-
-        audioContext.resume().then(() => {
-          if (active && audioContext.state === "running") {
-            notificationSoundUnlockedRef.current = true;
-          }
-        }).catch((audioError) => {
-          console.warn("Unable to enable notification sound:", audioError);
-        });
-      } catch (audioError) {
-        console.warn("Unable to enable notification sound:", audioError);
-      }
-    };
-
-    document.addEventListener("pointerdown", unlockNotificationSound);
-    document.addEventListener("keydown", unlockNotificationSound);
-
-    return () => {
-      active = false;
-      document.removeEventListener("pointerdown", unlockNotificationSound);
-      document.removeEventListener("keydown", unlockNotificationSound);
-    };
+    return installNotificationChimeUnlock();
   }, [loading, role, userId]);
 
   useEffect(() => {
@@ -284,17 +267,31 @@ function Navigation() {
       unreadNotificationsQuery,
       { includeMetadataChanges: true },
       (snapshot) => {
-        const unreadTypes = { order: null, reservation: null };
+        const unreadTypes = {
+          order: null,
+          reservation: null,
+          review: false,
+          account: false,
+          general: false,
+        };
 
         snapshot.forEach((notification) => {
           const data = notification.data();
-          const type = data.type;
+          const type = typeof data.type === "string"
+            ? data.type.trim().toLowerCase()
+            : "";
           if (type === "order" || type === "reservation") {
             const tone = getNotificationTone(data);
             unreadTypes[type] =
               unreadTypes[type] === "negative" || tone === "negative"
                 ? "negative"
                 : "positive";
+          } else if (["review", "reviews", "my_review", "my_reviews"].includes(type)) {
+            unreadTypes.review = true;
+          } else if (["account", "profile", "my_account"].includes(type)) {
+            unreadTypes.account = true;
+          } else {
+            unreadTypes.general = true;
           }
         });
 
@@ -307,9 +304,9 @@ function Navigation() {
           if (hasInitialServerSnapshot) {
             if (!observedNotificationIds.has(change.doc.id)) {
               observedNotificationIds.add(change.doc.id);
-              if (notification.type === "order" || notification.type === "reservation") {
-                playNotificationChime();
-              }
+              void playNotificationChime(
+                `firestore:${userId}:${change.doc.id}`,
+              );
             }
           } else {
             observedNotificationIds.add(change.doc.id);
@@ -383,10 +380,13 @@ function Navigation() {
           userId,
           order: null,
           reservation: null,
+          review: false,
+          account: false,
+          general: false,
         });
       },
     );
-  }, [loading, role, userId, playNotificationChime]);
+  }, [loading, role, userId]);
 
   const closeCart = useCallback(() => {
     setIsCartOpen(false);
@@ -654,7 +654,11 @@ function Navigation() {
                     ref={accountTriggerRef}
                     type="button"
                     className="navbar-account-trigger"
-                    aria-label="Account menu"
+                    aria-label={
+                      hasAnyCustomerNotification
+                        ? "Account menu, new notification"
+                        : "Account menu"
+                    }
                     aria-expanded={isAccountMenuOpen}
                     aria-controls="navbar-account-menu"
                     onClick={() =>
@@ -663,7 +667,10 @@ function Navigation() {
                       )
                     }
                   >
-                    <AccountAvatar user={auth.currentUser} />
+                    <AccountAvatar
+                      user={auth.currentUser}
+                      hasNotification={hasAnyCustomerNotification}
+                    />
                   </button>
                   <div
                     className={`navbar-account-menu${isAccountMenuOpen ? " is-open" : ""}`}
@@ -693,6 +700,13 @@ function Navigation() {
                           <path d="M5.5 20a6.5 6.5 0 0 1 13 0" />
                         </svg>
                         My Account
+                        {hasUnreadAccountNotifications && (
+                          <span
+                            className="customer-live-dot customer-live-dot--menu"
+                            role="img"
+                            aria-label="Account update"
+                          />
+                        )}
                       </NavLink>
                       <NavLink
                         to="/my-orders"
@@ -716,7 +730,7 @@ function Navigation() {
                         My Orders
                         {hasUnreadOrderNotifications && (
                           <span
-                            className={`navbar-unread-dot${unreadNotifications.order === "negative" ? " is-negative" : ""}`}
+                            className="customer-live-dot customer-live-dot--menu"
                             role="img"
                             aria-label={
                               unreadNotifications.order === "negative"
@@ -747,7 +761,7 @@ function Navigation() {
                         My Reservations
                         {hasUnreadReservationNotifications && (
                           <span
-                            className={`navbar-unread-dot${unreadNotifications.reservation === "negative" ? " is-negative" : ""}`}
+                            className="customer-live-dot customer-live-dot--menu"
                             role="img"
                             aria-label={
                               unreadNotifications.reservation === "negative"
@@ -775,6 +789,13 @@ function Navigation() {
                           <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z" />
                         </svg>
                         My Reviews
+                        {hasUnreadReviewNotifications && (
+                          <span
+                            className="customer-live-dot customer-live-dot--menu"
+                            role="img"
+                            aria-label="Review update"
+                          />
+                        )}
                       </NavLink>
                       <div className="navbar-account-divider" />
                       <button
@@ -811,7 +832,11 @@ function Navigation() {
                     ref={mobileAccountTriggerRef}
                     type="button"
                     className={`navbar-mobile-profile${pathname === "/my-account" || isAccountMenuOpen ? " active" : ""}`}
-                    aria-label="Profile"
+                    aria-label={
+                      hasAnyCustomerNotification
+                        ? "Profile, new notification"
+                        : "Profile"
+                    }
                     title="Profile"
                     aria-expanded={isAccountMenuOpen}
                     aria-controls="navbar-account-menu"
@@ -821,18 +846,10 @@ function Navigation() {
                       )
                     }
                   >
-                    <AccountAvatar user={auth.currentUser} />
-                    {profileNotificationTone && (
-                      <span
-                        className={`navbar-unread-dot navbar-profile-unread-dot${profileNotificationTone === "negative" ? " is-negative" : ""}`}
-                        role="img"
-                        aria-label={
-                          profileNotificationTone === "negative"
-                            ? "Unread account update needs attention"
-                            : "Unread account status update"
-                        }
-                      />
-                    )}
+                    <AccountAvatar
+                      user={auth.currentUser}
+                      hasNotification={hasAnyCustomerNotification}
+                    />
                     <span className="navbar-mobile-item-label" aria-hidden="true">
                       Profile
                     </span>

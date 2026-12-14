@@ -32,6 +32,18 @@ const manilaDateFormatter = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
+const RIDER_STARTABLE_DELIVERY_STATUSES = [
+  "Ready",
+  "Ready for Pickup",
+  "Ready for Delivery",
+];
+const RIDER_VISIBLE_DELIVERY_STATUSES = [
+  ...RIDER_STARTABLE_DELIVERY_STATUSES,
+  "Out for Delivery",
+  "Delivered",
+  "Completed",
+];
+
 const getDate = (timestamp) => {
   if (typeof timestamp?.toDate === "function") return timestamp.toDate();
   return timestamp instanceof Date ? timestamp : null;
@@ -50,9 +62,43 @@ const mapOrderSnapshot = (snapshot) =>
       return secondDate - firstDate;
     });
 
+const isDeliveryOrder = (order) =>
+  [order?.orderType, order?.fulfillmentType, order?.deliveryType]
+    .some((type) => String(type || "").trim().toLowerCase() === "delivery");
+
 const getCustomerUserId = (order) => {
   const userId = order.customerId || order.userId;
   return typeof userId === "string" && userId.trim() ? userId.trim() : "";
+};
+
+const normalizeDialPhone = (value) => {
+  if (typeof value !== "string" && typeof value !== "number") return "";
+
+  const rawPhone = String(value).trim();
+  const digits = rawPhone.replace(/\D/g, "");
+  if (digits.length < 7 || digits.length > 15) return "";
+
+  return `${rawPhone.startsWith("+") ? "+" : ""}${digits}`;
+};
+
+const getCustomerDialPhone = (order) => {
+  const phoneFields = [
+    "phone",
+    "customerPhone",
+    "contactNumber",
+    "mobile",
+    "deliveryPhone",
+    "phoneNumber",
+  ];
+
+  for (const source of [order, order?.customer, order?.delivery]) {
+    for (const field of phoneFields) {
+      const phone = normalizeDialPhone(source?.[field]);
+      if (phone) return phone;
+    }
+  }
+
+  return "";
 };
 
 const getOrderTotal = (order) =>
@@ -89,6 +135,9 @@ const formatDateTime = (timestamp) => {
     }).format(date)
     : "Completion time unavailable";
 };
+
+const getDeliveryCompletionDate = (order) =>
+  getDate(order?.completedAt) || getDate(order?.deliveredAt);
 
 const getOrderItemName = (item) => {
   const name = typeof item.name === "string" && item.name.trim()
@@ -250,14 +299,13 @@ function DeliveryCard({
   onMarkDelivered,
   onScanCustomerQr,
 }) {
-  const phone = String(order.phone || order.contactNumber || "")
-    .trim()
-    .replace(/[^\d+]/g, "");
+  const phone = getCustomerDialPhone(order);
   const address = getDeliveryAddress(order);
   const mapsUrl = getMapUrl(order);
   const paymentBadge = getPaymentBadge(order);
   const items = Array.isArray(order.items) ? order.items : [];
-  const isReadyForDelivery = order.status === "Ready for Delivery";
+  const isReadyForDelivery =
+    RIDER_STARTABLE_DELIVERY_STATUSES.includes(order.status);
 
   return (
     <article className="rider-delivery-card">
@@ -298,7 +346,7 @@ function DeliveryCard({
             Call Customer
           </a>
         ) : (
-          <span className="rider-missing-contact">Phone unavailable</span>
+          <span className="rider-missing-contact">No phone number on order</span>
         )}
       </div>
 
@@ -376,7 +424,9 @@ function DeliveryCard({
           >
             {processing
               ? "Updating delivery..."
-              : "Confirm Pickup / Out for Delivery"}
+              : order.status === "Ready"
+                ? "Start Delivery"
+                : "Confirm Pickup / Start Delivery"}
           </button>
         ) : (
           <button
@@ -394,6 +444,7 @@ function DeliveryCard({
 }
 
 function CompletedDeliveryCard({ order }) {
+  const completedAt = getDeliveryCompletionDate(order);
   const address = getDeliveryAddress(order);
   return (
     <article className="rider-completed-card">
@@ -403,8 +454,8 @@ function CompletedDeliveryCard({ order }) {
           <h3>Order <code>{order.id}</code></h3>
           <p>{order.customerName || order.name || "Customer"}</p>
         </div>
-        <time dateTime={getDate(order.deliveredAt)?.toISOString()}>
-          {formatDateTime(order.deliveredAt)}
+        <time dateTime={completedAt?.toISOString()}>
+          {formatDateTime(completedAt)}
         </time>
       </div>
       {address.text && (
@@ -424,32 +475,48 @@ function OrderInspectionModal({
   onClose,
   onScanAgain,
   onSwitchOrder,
+  onStartDelivery,
   onConfirmDelivery,
 }) {
   const dialogRef = useRef(null);
   const closeButtonRef = useRef(null);
   const order = check.matchedOrder;
-  const isCompleted = order?.status === "Completed";
+  const isCompleted = ["Delivered", "Completed"].includes(order?.status);
   const isActive = order
-    && ["Ready for Delivery", "Out for Delivery"].includes(order.status);
+    && [
+      ...RIDER_STARTABLE_DELIVERY_STATUSES,
+      "Out for Delivery",
+    ].includes(order.status);
+  const canStartDelivery =
+    check.status === "matched"
+    && isDeliveryOrder(order)
+    && RIDER_STARTABLE_DELIVERY_STATUSES.includes(order.status);
   const canConfirmDelivery =
     check.status === "matched"
     && check.selectedOrderId === order?.id
     && order?.status === "Out for Delivery";
-  const phone = String(order?.phone || order?.contactNumber || "")
-    .trim()
-    .replace(/[^\d+]/g, "");
+  const phone = getCustomerDialPhone(order);
   const address = order ? getDeliveryAddress(order) : null;
   const paymentBadge = order ? getPaymentBadge(order) : null;
+  const paymentTotalLabel = isCodOrder(order)
+    ? "CASH TO COLLECT"
+    : paymentBadge?.className === "is-gcash-paid"
+      ? "TOTAL (GCASH PAID)"
+      : "TOTAL AMOUNT";
   const statusHeading = {
-    matched: "Customer QR Verified",
-    "mismatch-assigned": "Different assigned order scanned",
-    "not-found": "Order not assigned to you",
+    loading: "Looking Up Order",
+    matched: "Order QR Verified",
+    "mismatch-order": "Different delivery scanned",
+    "not-ready": "Delivery Is Not Ready",
+    "not-delivery": "This QR Is Not a Delivery Order",
+    "permission-denied": "Order Access Denied",
+    "lookup-error": "Unable to Look Up Order",
+    "not-found": "Order Not Found",
     invalid: "QR could not be read",
   }[check.status];
   const bannerClass = check.status === "matched"
     ? "is-matched"
-    : check.status === "mismatch-assigned"
+    : ["mismatch-order", "not-ready", "loading"].includes(check.status)
       ? "is-warning"
       : "is-error";
   const orderStatusClass = order?.status === "Ready for Delivery"
@@ -462,7 +529,7 @@ function OrderInspectionModal({
   const inspectionTargetText =
     check.targetOrderId && check.selectedOrderId !== check.targetOrderId
       ? `Scan started from Order ${check.targetOrderId}; switched to Order ${check.selectedOrderId}.`
-      : check.status === "mismatch-assigned" && check.targetOrderId
+      : check.status === "mismatch-order" && check.targetOrderId
         ? `Selected delivery: ${check.targetOrderId}`
         : "";
 
@@ -510,9 +577,9 @@ function OrderInspectionModal({
       >
         <header className="rider-inspection-header">
           <div>
-            <span className="rider-dashboard-eyebrow">DROP-OFF VERIFICATION</span>
+            <span className="rider-dashboard-eyebrow">DELIVERY ORDER CHECK</span>
             <h2 id="rider-inspection-title">
-              Order Inspection &amp; Drop-Off Check
+              Order Inspection
             </h2>
           </div>
           <button
@@ -563,9 +630,12 @@ function OrderInspectionModal({
                 <span className="rider-field-label">CUSTOMER</span>
                 <strong>{order.customerName || order.name || "Name unavailable"}</strong>
                 {phone ? (
-                  <a href={`tel:${phone}`}>{order.phone || order.contactNumber}</a>
+                  <a className="rider-call-button" href={`tel:${phone}`}>
+                    <span aria-hidden="true">☎</span>
+                    Call Customer
+                  </a>
                 ) : (
-                  <span>Phone unavailable</span>
+                  <span className="rider-missing-contact">No phone number on order</span>
                 )}
               </section>
               <section className="rider-inspection-detail">
@@ -584,7 +654,7 @@ function OrderInspectionModal({
                 Method: {order.paymentMethod || "Payment method unavailable"}
               </p>
               <span className="rider-inspection-payment-total">
-                Total: {formatPrice(getOrderTotal(order))}
+                {paymentTotalLabel}: {formatPrice(getOrderTotal(order))}
               </span>
               {isCodOrder(order) && (
                 <small>
@@ -601,12 +671,20 @@ function OrderInspectionModal({
                   {order.items.map((item, index) => {
                     const options = getOrderItemOptions(item);
                     const note = getOrderItemNote(item);
+                    const quantity = Number(item.quantity) || 0;
+                    const unitPrice = Number(item.price) || 0;
+                    const itemSubtotal = item.subtotal == null
+                      ? unitPrice * quantity
+                      : Number(item.subtotal);
                     return (
                       <li key={`${item.id || item.name || "item"}-${index}`}>
                         <div>
                           <strong>{getOrderItemName(item)}</strong>
-                          <span>Quantity: {Number(item.quantity) || 0}</span>
+                          <span>
+                            Qty: {quantity} · {formatPrice(unitPrice)} each
+                          </span>
                         </div>
+                        <p>Line total: {formatPrice(itemSubtotal)}</p>
                         {options && <p>Options: {options}</p>}
                         {note && <p>Item note: {note}</p>}
                       </li>
@@ -626,9 +704,8 @@ function OrderInspectionModal({
         ) : (
           <div className="rider-inspection-unavailable">
             <p>
-              {check.status === "not-found"
-                ? "This QR does not match an order currently assigned to your rider account."
-                : "Scan a valid Cactus Café Order QR or enter its Order ID manually."}
+              {check.message
+                || "Scan a valid Cactus Café Order QR or enter its Order ID manually."}
             </p>
             {check.scannedOrderId && (
               <p>
@@ -638,15 +715,10 @@ function OrderInspectionModal({
           </div>
         )}
 
-        {order?.status === "Ready for Delivery" && (
-          <p className="rider-inspection-pickup-note" role="status">
-            Confirm pickup from the active delivery card before completing this drop-off.
-          </p>
-        )}
         </div>
 
         <div className="rider-inspection-actions">
-          {check.status === "mismatch-assigned" && isActive && (
+          {check.status === "mismatch-order" && isActive && (
             <button
               type="button"
               className="rider-inspection-switch"
@@ -656,6 +728,16 @@ function OrderInspectionModal({
               Switch to This Delivery
             </button>
           )}
+          {canStartDelivery && (
+            <button
+              type="button"
+              className="rider-primary-action"
+              disabled={processing}
+              onClick={() => onStartDelivery(order)}
+            >
+              Start Delivery
+            </button>
+          )}
           {canConfirmDelivery && (
             <button
               type="button"
@@ -663,7 +745,7 @@ function OrderInspectionModal({
               disabled={processing}
               onClick={(event) => onConfirmDelivery(order, event.currentTarget)}
             >
-              Confirm &amp; Complete Delivery
+              Confirm Drop-Off &amp; Complete
             </button>
           )}
           <button
@@ -684,14 +766,14 @@ function RiderDashboard() {
   const { user } = useAuth();
   const uid = user?.uid;
   const [profile, setProfile] = useState(null);
-  const [assignedOrders, setAssignedOrders] = useState([]);
-  const [profileLoading, setProfileLoading] = useState(true);
+  const [deliveryOrders, setDeliveryOrders] = useState([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [profileError, setProfileError] = useState("");
   const [ordersError, setOrdersError] = useState("");
   const [refreshError, setRefreshError] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
+  const [deliverySuccess, setDeliverySuccess] = useState(null);
   const [processingOrderId, setProcessingOrderId] = useState("");
   const [activeTab, setActiveTab] = useState("active");
   const [qrVerifiedOrderIds, setQrVerifiedOrderIds] = useState(() => new Set());
@@ -705,7 +787,7 @@ function RiderDashboard() {
   const [cashCollectionConfirmed, setCashCollectionConfirmed] = useState(false);
   const [modalError, setModalError] = useState("");
   const [checkedItems, setCheckedItems] = useState({});
-  const [assignmentAlert, setAssignmentAlert] = useState("");
+  const [deliveryAlert, setDeliveryAlert] = useState("");
   const audioContextRef = useRef(null);
   const deliveryNoteRef = useRef(null);
   const deliveryDialogRef = useRef(null);
@@ -714,6 +796,7 @@ function RiderDashboard() {
   const soundUnlockedRef = useRef(false);
   const initialOrdersSnapshotRef = useRef(false);
   const seenOrderIdsRef = useRef(new Set());
+  const scanLookupGenerationRef = useRef(0);
 
   const riderName =
     (typeof profile?.Name === "string" && profile.Name.trim())
@@ -721,47 +804,38 @@ function RiderDashboard() {
       || "Rider";
 
   const activeOrders = useMemo(
-    () => assignedOrders.filter((order) =>
-      ["Ready for Delivery", "Out for Delivery"].includes(order.status)
+    () => deliveryOrders.filter((order) =>
+      [
+        ...RIDER_STARTABLE_DELIVERY_STATUSES,
+        "Out for Delivery",
+      ].includes(order.status)
     ),
-    [assignedOrders],
+    [deliveryOrders],
   );
-
   const inspectionCheck = useMemo(() => {
     if (!scannedOrderCheck) return null;
     if (!scannedOrderCheck.matchedOrder) return scannedOrderCheck;
 
-    const latestOrder = assignedOrders.find(
-      (order) =>
-        order.id === scannedOrderCheck.matchedOrder.id
-        && order.assignedRiderId === uid,
+    const latestOrder = deliveryOrders.find(
+      (order) => order.id === scannedOrderCheck.matchedOrder.id,
     );
-    if (!latestOrder) {
-      return {
-        ...scannedOrderCheck,
-        matchedOrder: null,
-        status: "not-found",
-        message: "This order is no longer assigned to your rider account.",
-      };
-    }
-
-    return latestOrder === scannedOrderCheck.matchedOrder
-      ? scannedOrderCheck
-      : { ...scannedOrderCheck, matchedOrder: latestOrder };
-  }, [assignedOrders, scannedOrderCheck, uid]);
+    return latestOrder
+      ? { ...scannedOrderCheck, matchedOrder: latestOrder }
+      : scannedOrderCheck;
+  }, [deliveryOrders, scannedOrderCheck]);
 
   const completedToday = useMemo(() => {
     const now = new Date();
-    return assignedOrders
+    return deliveryOrders
       .filter((order) =>
         order.status === "Completed"
-        && isSameManilaDay(getDate(order.deliveredAt), now)
+        && isSameManilaDay(getDeliveryCompletionDate(order), now)
       )
       .sort((firstOrder, secondOrder) =>
-        (getDate(secondOrder.deliveredAt)?.getTime() || 0)
-        - (getDate(firstOrder.deliveredAt)?.getTime() || 0),
+        (getDeliveryCompletionDate(secondOrder)?.getTime() || 0)
+        - (getDeliveryCompletionDate(firstOrder)?.getTime() || 0),
       );
-  }, [assignedOrders]);
+  }, [deliveryOrders]);
 
   const totalCodCollectedToday = useMemo(
     () => completedToday
@@ -770,7 +844,7 @@ function RiderDashboard() {
     [completedToday],
   );
 
-  const playAssignmentSound = useCallback(() => {
+  const playNewDeliverySound = useCallback(() => {
     const audioContext = audioContextRef.current;
     if (
       !soundUnlockedRef.current
@@ -857,18 +931,15 @@ function RiderDashboard() {
         if (!active) return;
         if (!profileSnapshot.exists()) {
           setProfileError("Your rider profile could not be found.");
-          setProfileLoading(false);
           return;
         }
         setProfile(profileSnapshot.data());
         setProfileError("");
-        setProfileLoading(false);
       },
       (profileLoadError) => {
         console.error("Unable to load rider profile:", profileLoadError);
         if (!active) return;
         setProfileError("Unable to load your rider profile. Refresh and retry.");
-        setProfileLoading(false);
       },
     );
 
@@ -881,16 +952,17 @@ function RiderDashboard() {
   useEffect(() => {
     if (!uid) return undefined;
     let active = true;
-    const assignedOrdersQuery = query(
+    const riderDeliveryQuery = query(
       collection(db, "orders"),
-      where("assignedRiderId", "==", uid),
+      where("orderType", "==", "delivery"),
+      where("status", "in", RIDER_VISIBLE_DELIVERY_STATUSES),
     );
     const unsubscribe = onSnapshot(
-      assignedOrdersQuery,
+      riderDeliveryQuery,
       (snapshot) => {
         if (!active) return;
         const orders = mapOrderSnapshot(snapshot);
-        const newAssignments = [];
+        const newDeliveries = [];
 
         if (!initialOrdersSnapshotRef.current) {
           orders.forEach((order) => seenOrderIdsRef.current.add(order.id));
@@ -903,7 +975,7 @@ function RiderDashboard() {
               change.type === "added"
               && !seenOrderIdsRef.current.has(change.doc.id)
             ) {
-              newAssignments.push({
+              newDeliveries.push({
                 ...change.doc.data(),
                 id: change.doc.id,
               });
@@ -912,24 +984,23 @@ function RiderDashboard() {
           orders.forEach((order) => seenOrderIdsRef.current.add(order.id));
         }
 
-        setAssignedOrders(orders);
+        setDeliveryOrders(orders);
         setOrdersError("");
         setOrdersLoading(false);
 
-        if (newAssignments.length > 0) {
-          const newestOrder = newAssignments[newAssignments.length - 1];
-          setAssignmentAlert(
-            newAssignments.length === 1
-                ? `New delivery assigned: ${newAssignments[0].customerName || "Customer"} · ${newAssignments[0].id}`
-              : `${newAssignments.length} new deliveries have been assigned.`,
+        if (newDeliveries.length > 0) {
+          setDeliveryAlert(
+            newDeliveries.length === 1
+              ? `New delivery available: ${newDeliveries[0].customerName || "Customer"} · ${newDeliveries[0].id}`
+              : `${newDeliveries.length} new deliveries are available.`,
           );
-          if (newestOrder) playAssignmentSound();
+          playNewDeliverySound();
         }
       },
       (ordersLoadError) => {
-        console.error("Unable to listen for assigned deliveries:", ordersLoadError);
+        console.error("Unable to listen for delivery orders:", ordersLoadError);
         if (!active) return;
-        setOrdersError("Unable to load assigned deliveries. Refresh and retry.");
+        setOrdersError("Unable to load delivery orders. Refresh and retry.");
         setOrdersLoading(false);
       },
     );
@@ -938,19 +1009,20 @@ function RiderDashboard() {
       active = false;
       unsubscribe();
     };
-  }, [playAssignmentSound, uid]);
+  }, [playNewDeliverySound, uid]);
 
   const refreshRiderDashboard = useCallback(async () => {
     if (!uid) return;
 
     try {
-      const assignedOrdersQuery = query(
+      const riderDeliveryQuery = query(
         collection(db, "orders"),
-        where("assignedRiderId", "==", uid),
+        where("orderType", "==", "delivery"),
+        where("status", "in", RIDER_VISIBLE_DELIVERY_STATUSES),
       );
       const [profileSnapshot, ordersSnapshot] = await Promise.all([
         getDoc(doc(db, "users", uid)),
-        getDocs(assignedOrdersQuery),
+        getDocs(riderDeliveryQuery),
       ]);
       if (!profileSnapshot.exists()) {
         throw new Error("Your rider profile could not be found.");
@@ -958,7 +1030,7 @@ function RiderDashboard() {
 
       setProfile(profileSnapshot.data());
       setProfileError("");
-      setAssignedOrders(mapOrderSnapshot(ordersSnapshot));
+      setDeliveryOrders(mapOrderSnapshot(ordersSnapshot));
       setOrdersError("");
       setRefreshError("");
     } catch (refreshErrorValue) {
@@ -984,6 +1056,16 @@ function RiderDashboard() {
   }, [confirmDeliveryOrder]);
 
   useEffect(() => {
+    if (!deliverySuccess) return undefined;
+
+    const timeoutId = window.setTimeout(
+      () => setDeliverySuccess(null),
+      1500,
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, [deliverySuccess]);
+
+  useEffect(() => {
     if (qrScannerOpen || scannedOrderCheck) return;
 
     inspectionReturnFocusRef.current?.focus();
@@ -1002,10 +1084,6 @@ function RiderDashboard() {
 
   const handleConfirmPickup = async (order) => {
     const customerUserId = getCustomerUserId(order);
-    if (!customerUserId) {
-      setActionError("The customer account could not be verified for notification.");
-      return;
-    }
 
     try {
       setProcessingOrderId(order.id);
@@ -1017,26 +1095,36 @@ function RiderDashboard() {
         pickedUpAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      batch.set(doc(collection(db, "notifications")), createCustomerOrderNotification({
-        userId: customerUserId,
-        orderId: order.id,
-        title: "Order out for delivery",
-        message: "Your order has been picked up and is on its way.",
-      }));
+      if (customerUserId) {
+        batch.set(doc(collection(db, "notifications")), createCustomerOrderNotification({
+          userId: customerUserId,
+          orderId: order.id,
+          title: "Order out for delivery",
+          message: "Your order has been picked up and is on its way.",
+        }));
+      } else {
+        console.warn(
+          `Order ${order.id} has no customer ID; pickup notification skipped.`,
+        );
+      }
       await batch.commit();
       const updatedAt = new Date();
-      setAssignedOrders((currentOrders) =>
-        currentOrders.map((currentOrder) =>
-          currentOrder.id === order.id
-            ? {
-                ...currentOrder,
-                status: "Out for Delivery",
-                pickedUpAt: updatedAt,
-                updatedAt,
-              }
-            : currentOrder
-        )
-      );
+      const updatedOrder = {
+        ...order,
+        status: "Out for Delivery",
+        pickedUpAt: updatedAt,
+        updatedAt,
+      };
+      setDeliveryOrders((currentOrders) => {
+        const orderExists = currentOrders.some(
+          (currentOrder) => currentOrder.id === order.id,
+        );
+        return orderExists
+          ? currentOrders.map((currentOrder) =>
+              currentOrder.id === order.id ? updatedOrder : currentOrder
+            )
+          : [updatedOrder, ...currentOrders];
+      });
       setActionNotice(`Order ${order.id} is now Out for Delivery.`);
     } catch (pickupError) {
       console.error("Unable to confirm delivery pickup:", pickupError);
@@ -1057,6 +1145,7 @@ function RiderDashboard() {
   };
 
   const handleOpenCustomerQrScanner = (orderId, triggerElement) => {
+    scanLookupGenerationRef.current += 1;
     inspectionReturnFocusRef.current =
       triggerElement || document.activeElement;
     setScannedOrderCheck(null);
@@ -1069,6 +1158,7 @@ function RiderDashboard() {
   };
 
   const handleOpenGeneralQrScanner = (triggerElement) => {
+    scanLookupGenerationRef.current += 1;
     inspectionReturnFocusRef.current =
       triggerElement || document.activeElement;
     setScannedOrderCheck(null);
@@ -1076,91 +1166,130 @@ function RiderDashboard() {
     setQrScannerOpen(true);
   };
 
-  const handleScanCustomerQr = (rawValue) => {
+  const handleScanCustomerQr = async (rawValue) => {
+    const lookupGeneration = scanLookupGenerationRef.current + 1;
+    scanLookupGenerationRef.current = lookupGeneration;
     const scannedOrderId = parseOrderQrValue(rawValue);
     const targetOrderId = qrScannerOrderId;
     setQrScannerOpen(false);
     setQrScannerOrderId(null);
 
-    const matchedOrder = scannedOrderId
-      ? assignedOrders.find(
-        (order) =>
-          order.id === scannedOrderId
-          && order.assignedRiderId === uid
-          && (
-            targetOrderId
-            || activeOrders.some((activeOrder) => activeOrder.id === order.id)
-            || completedToday.some((completedOrder) => completedOrder.id === order.id)
-          ),
-      ) || null
-      : null;
-    const status = !scannedOrderId
-      ? "invalid"
-      : !matchedOrder
-        ? "not-found"
-        : targetOrderId && scannedOrderId !== targetOrderId
-          ? "mismatch-assigned"
-          : "matched";
     const messages = {
-      matched: targetOrderId
-        ? "The scanned QR matches the selected delivery assigned to you."
-        : matchedOrder?.status === "Completed"
-          ? "This QR matches a completed delivery assigned to you."
-          : "This QR matches an active delivery assigned to you.",
-      "mismatch-assigned": "This QR belongs to a different order assigned to you. Verify its details and switch to it, or scan the selected order again.",
-      "not-found": targetOrderId
-        ? "This Order ID is not in your currently assigned deliveries. Verify the QR or ask dispatch to confirm the assignment."
-        : "No active delivery assigned to you matched this Order QR.",
+      matched: "Order details verified. Review the order before continuing.",
+      "mismatch-order": "This QR is for a different delivery. Review its details and switch to it, or scan the selected order again.",
+      "not-ready": "This delivery is not in a rider-ready status. Ask staff to confirm its status.",
+      "not-delivery": "This order is not a delivery order.",
+      "permission-denied": "Permission denied: your rider account cannot read this order. Check that the QR is for an eligible delivery, or ask staff to verify its status.",
+      "not-found": "No order was found for this QR.",
       invalid: "The scanned value does not contain a valid Order ID.",
+      "lookup-error": "Unable to look up this order right now. Check your connection and scan again.",
     };
 
-    setScannedOrderCheck({
-      matchedOrder,
-      targetOrderId,
-      selectedOrderId: targetOrderId || matchedOrder?.id || null,
-      scannedOrderId,
-      status,
-      message: messages[status],
-    });
+    const setLookupResult = (order, forcedStatus) => {
+      let status = forcedStatus;
 
-    if (
-      matchedOrder
-      && status === "matched"
-      && activeOrders.some((order) => order.id === matchedOrder.id)
-    ) {
-      setQrVerifiedOrderIds((currentIds) => {
-        const nextIds = new Set(currentIds);
-        nextIds.add(matchedOrder.id);
-        return nextIds;
+      if (!status) {
+        if (!order) {
+          status = "not-found";
+        } else if (!isDeliveryOrder(order)) {
+          status = "not-delivery";
+        } else if (!RIDER_VISIBLE_DELIVERY_STATUSES.includes(order.status)) {
+          status = "not-ready";
+        } else if (order) {
+          status = targetOrderId && scannedOrderId !== targetOrderId
+            ? "mismatch-order"
+            : "matched";
+        }
+      }
+
+      const matchedOrder = ["matched", "mismatch-order", "not-ready"].includes(status)
+        ? order
+        : null;
+      const selectedOrderId = targetOrderId === scannedOrderId
+        ? targetOrderId
+        : matchedOrder?.id || targetOrderId || null;
+      setScannedOrderCheck({
+        matchedOrder,
+        targetOrderId,
+        selectedOrderId,
+        scannedOrderId,
+        status,
+        message: messages[status],
       });
-    } else if (targetOrderId) {
-      setQrVerifiedOrderIds((currentIds) => {
-        const nextIds = new Set(currentIds);
-        nextIds.delete(targetOrderId);
-        return nextIds;
-      });
+
+      if (
+        status === "matched"
+        && activeOrders.some((activeOrder) => activeOrder.id === order.id)
+      ) {
+        setQrVerifiedOrderIds((currentIds) => {
+          const nextIds = new Set(currentIds);
+          nextIds.add(order.id);
+          return nextIds;
+        });
+      } else if (targetOrderId) {
+        setQrVerifiedOrderIds((currentIds) => {
+          const nextIds = new Set(currentIds);
+          nextIds.delete(targetOrderId);
+          return nextIds;
+        });
+      }
+
+      if (targetOrderId) {
+        const matchesSelected = order?.id === targetOrderId
+          && (status === "matched" || status === "mismatch-order");
+        setQrVerificationMessages((currentMessages) => ({
+          ...currentMessages,
+          [targetOrderId]: matchesSelected
+            ? {
+              type: "success",
+              text: "QR verified. Review the order before confirming drop-off.",
+            }
+            : {
+              type: "error",
+              text: status === "mismatch-order"
+                ? `Scanned QR belongs to Order ${scannedOrderId}. Verify the details before switching.`
+                : messages[status],
+            },
+        }));
+      }
+    };
+
+    if (!scannedOrderId) {
+      setLookupResult(null, "invalid");
+      return;
     }
 
-    if (targetOrderId) {
-      setQrVerificationMessages((currentMessages) => ({
-        ...currentMessages,
-        [targetOrderId]: status === "matched"
-          ? {
-            type: "success",
-            text: "QR verified. Review the order before confirming drop-off.",
-          }
-          : {
-            type: "error",
-            text: status === "mismatch-assigned"
-              ? `Scanned QR belongs to Order ${scannedOrderId}. Verify the details before switching.`
-              : messages[status],
-          },
-      }));
+    setScannedOrderCheck({
+      matchedOrder: null,
+      targetOrderId,
+      selectedOrderId: targetOrderId || null,
+      scannedOrderId,
+      status: "loading",
+      message: "Looking up this delivery...",
+    });
+
+    try {
+      const orderSnapshot = await getDoc(doc(db, "orders", scannedOrderId));
+      if (lookupGeneration !== scanLookupGenerationRef.current) return;
+      if (!orderSnapshot.exists()) {
+        setLookupResult(null, "not-found");
+        return;
+      }
+      const order = { ...orderSnapshot.data(), id: orderSnapshot.id };
+      setLookupResult(order);
+    } catch (lookupError) {
+      if (lookupGeneration !== scanLookupGenerationRef.current) return;
+      console.error("Unable to look up scanned rider delivery:", lookupError);
+      const status = lookupError?.code === "permission-denied"
+        ? "permission-denied"
+        : "lookup-error";
+      setLookupResult(null, status);
     }
   };
 
   const handleCloseOrderInspection = () => {
     if (processingOrderId) return;
+    scanLookupGenerationRef.current += 1;
     setScannedOrderCheck(null);
     setQrScannerOrderId(null);
     setQrScannerOpen(false);
@@ -1168,6 +1297,7 @@ function RiderDashboard() {
 
   const handleScanAgain = () => {
     if (processingOrderId) return;
+    scanLookupGenerationRef.current += 1;
     const nextTargetOrderId = scannedOrderCheck?.targetOrderId === null
       ? null
       : scannedOrderCheck?.selectedOrderId
@@ -1185,23 +1315,19 @@ function RiderDashboard() {
   };
 
   const handleSwitchScannedOrder = (order) => {
-    const assignedOrder = assignedOrders.find(
-      (currentOrder) =>
-        currentOrder.id === order?.id
-        && currentOrder.assignedRiderId === uid,
-    );
     if (
-      !assignedOrder
-      || !["Ready for Delivery", "Out for Delivery"].includes(assignedOrder.status)
+      !isDeliveryOrder(order)
+      || !RIDER_VISIBLE_DELIVERY_STATUSES.includes(order.status)
     ) {
       return;
     }
 
-    const message = `Customer QR verified for Order ${assignedOrder.id}. Review the details before completing this delivery.`;
+    const message = `Customer QR verified for Order ${order.id}. Review the details before continuing this delivery.`;
     setScannedOrderCheck((currentCheck) => currentCheck
       ? {
           ...currentCheck,
-          selectedOrderId: assignedOrder.id,
+          matchedOrder: order,
+          selectedOrderId: order.id,
           status: "matched",
           message,
         }
@@ -1209,14 +1335,14 @@ function RiderDashboard() {
     );
     setQrVerifiedOrderIds((currentIds) => {
       const nextIds = new Set(currentIds);
-      nextIds.add(assignedOrder.id);
+      nextIds.add(order.id);
       return nextIds;
     });
     setQrVerificationMessages((currentMessages) => ({
       ...currentMessages,
-      [assignedOrder.id]: {
+      [order.id]: {
         type: "success",
-        text: "Customer QR verified for this assigned delivery.",
+        text: "Customer QR verified for this delivery.",
       },
     }));
   };
@@ -1233,20 +1359,18 @@ function RiderDashboard() {
     event.preventDefault();
     if (!confirmDeliveryOrder) return;
     const order = confirmDeliveryOrder;
-    const currentAssignedOrder = assignedOrders.find(
-      (assignedOrder) =>
-        assignedOrder.id === order.id
-        && assignedOrder.assignedRiderId === uid,
-    );
-    if (!currentAssignedOrder) {
-      setModalError("This order is no longer assigned to your rider account.");
+    const currentDeliveryOrder = deliveryOrders.find(
+      (deliveryOrder) => deliveryOrder.id === order.id,
+    ) || order;
+    if (!isDeliveryOrder(currentDeliveryOrder)) {
+      setModalError("This is not a delivery order.");
       return;
     }
-    if (currentAssignedOrder.status === "Completed") {
+    if (["Delivered", "Completed"].includes(currentDeliveryOrder.status)) {
       setModalError("This order is already completed.");
       return;
     }
-    if (currentAssignedOrder.status !== "Out for Delivery") {
+    if (currentDeliveryOrder.status !== "Out for Delivery") {
       setModalError("Confirm pickup before completing this delivery.");
       return;
     }
@@ -1255,22 +1379,18 @@ function RiderDashboard() {
       return;
     }
     const codCollectionRequired =
-      isCodOrder(currentAssignedOrder)
-      && !hasRiderCodCollection(currentAssignedOrder);
+      isCodOrder(currentDeliveryOrder)
+      && !hasRiderCodCollection(currentDeliveryOrder);
     if (codCollectionRequired && !cashCollectionConfirmed) {
       setModalError("Confirm COD collection before completing this delivery.");
       return;
     }
     const customerUserId = getCustomerUserId(order);
-    if (!customerUserId) {
-      setModalError("The customer account could not be verified for notification.");
-      return;
-    }
     const noteParts = deliveryNote.trim() ? [deliveryNote.trim()] : [];
     if (
       (
-        hasRiderCodCollection(currentAssignedOrder)
-        || (isCodOrder(currentAssignedOrder) && cashCollectionConfirmed)
+        hasRiderCodCollection(currentDeliveryOrder)
+        || (isCodOrder(currentDeliveryOrder) && cashCollectionConfirmed)
       )
       && !hasRiderCodCollection({ deliveryNotes: noteParts.join(" · ") })
     ) {
@@ -1289,31 +1409,45 @@ function RiderDashboard() {
       batch.update(doc(db, "orders", order.id), {
         status: "Completed",
         deliveredAt: serverTimestamp(),
+        completedAt: serverTimestamp(),
+        completedBy: uid,
         deliveryNotes: note,
         updatedAt: serverTimestamp(),
       });
-      batch.set(doc(collection(db, "notifications")), createCustomerOrderNotification({
-        userId: customerUserId,
-        orderId: order.id,
-        title: "Order delivered",
-        message: "Your delivery has been completed. Thank you for choosing Cactus Café.",
-      }));
+      if (customerUserId) {
+        batch.set(doc(collection(db, "notifications")), createCustomerOrderNotification({
+          userId: customerUserId,
+          orderId: order.id,
+          title: "Order delivered",
+          message: "Your delivery has been completed. Thank you for choosing Cactus Café.",
+        }));
+      } else {
+        console.warn(
+          `Order ${order.id} has no customer ID; delivery notification skipped.`,
+        );
+      }
       await batch.commit();
 
       const deliveredAt = new Date();
-      setAssignedOrders((currentOrders) =>
-        currentOrders.map((currentOrder) =>
-          currentOrder.id === order.id
-            ? {
-                ...currentOrder,
-                status: "Completed",
-                deliveredAt,
-                deliveryNotes: note,
-                updatedAt: deliveredAt,
-              }
-            : currentOrder
-        )
-      );
+      const completedOrder = {
+        ...currentDeliveryOrder,
+        status: "Completed",
+        deliveredAt,
+        completedAt: deliveredAt,
+        completedBy: uid,
+        deliveryNotes: note,
+        updatedAt: deliveredAt,
+      };
+      setDeliveryOrders((currentOrders) => {
+        const orderExists = currentOrders.some(
+          (currentOrder) => currentOrder.id === order.id,
+        );
+        return orderExists
+          ? currentOrders.map((currentOrder) =>
+              currentOrder.id === order.id ? completedOrder : currentOrder
+            )
+          : [completedOrder, ...currentOrders];
+      });
       setConfirmDeliveryOrder(null);
       setDeliveryNote("");
       setHandoffConfirmed(false);
@@ -1322,7 +1456,20 @@ function RiderDashboard() {
         currentCheck?.matchedOrder?.id === order.id ? null : currentCheck
       );
       setActionError("");
-      setActionNotice(`Order ${order.id} marked as delivered.`);
+      setActionNotice("");
+      setDeliverySuccess({
+        orderId: order.id,
+        total: getOrderTotal(currentDeliveryOrder),
+        paymentSummary: isCodOrder(currentDeliveryOrder)
+          ? "COD collected"
+          : String(currentDeliveryOrder.paymentMethod || "")
+            .trim()
+            .toLowerCase() === "cash"
+            ? "Cash paid"
+            : currentDeliveryOrder.paymentMethod
+              ? "Payment recorded"
+              : "Payment status unavailable",
+      });
     } catch (deliveryError) {
       console.error("Unable to mark delivery complete:", deliveryError);
       setModalError("Unable to mark this order delivered. Refresh and try again.");
@@ -1355,11 +1502,8 @@ function RiderDashboard() {
   };
 
   const confirmationOrder = confirmDeliveryOrder
-    ? assignedOrders.find(
-      (order) =>
-        order.id === confirmDeliveryOrder.id
-        && order.assignedRiderId === uid,
-    ) || confirmDeliveryOrder
+    ? deliveryOrders.find((order) => order.id === confirmDeliveryOrder.id)
+      || confirmDeliveryOrder
     : null;
   const confirmationPaymentBadge = confirmationOrder
     ? getPaymentBadge(confirmationOrder)
@@ -1372,7 +1516,7 @@ function RiderDashboard() {
     handoffConfirmed
     && (!confirmationNeedsCashCollection || cashCollectionConfirmed);
 
-  const isDashboardLoading = profileLoading || ordersLoading;
+  const isDashboardLoading = ordersLoading;
 
   return (
     <main className="rider-dashboard">
@@ -1381,7 +1525,7 @@ function RiderDashboard() {
           <div className="rider-dashboard-heading">
             <span className="rider-dashboard-eyebrow">RIDER WORKPLACE</span>
             <h1>Welcome, {riderName}</h1>
-            <p>View your assigned deliveries and scan customer QRs at drop-off.</p>
+            <p>Review delivery orders, scan customer QRs, and update delivery progress.</p>
           </div>
           <div className="rider-header-actions">
             <button
@@ -1396,9 +1540,19 @@ function RiderDashboard() {
           </div>
         </header>
 
-        {(profileError || ordersError || refreshError || actionError) && (
+        {(
+          profileError
+          || ordersError
+          || refreshError
+          || actionError
+        ) && (
           <div className="rider-dashboard-message is-error" role="alert">
-            {profileError || ordersError || refreshError || actionError}
+            {
+              profileError
+              || ordersError
+              || refreshError
+              || actionError
+            }
             <button
               type="button"
               onClick={() => refreshRiderDashboard()}
@@ -1420,14 +1574,40 @@ function RiderDashboard() {
             </button>
           </div>
         )}
-        {assignmentAlert && (
+        {deliverySuccess && (
+          <div className="rider-delivery-success" role="status" aria-live="polite">
+            <span className="rider-delivery-success-mark" aria-hidden="true">
+              <span>✓</span>
+            </span>
+            <div className="rider-delivery-success-copy">
+              <h2>Delivery Completed</h2>
+              <p>Order <code>{deliverySuccess.orderId}</code></p>
+              <p className="rider-delivery-success-summary">
+                Total {formatPrice(deliverySuccess.total)}
+                <span aria-hidden="true"> · </span>
+                {deliverySuccess.paymentSummary}
+              </p>
+              <p className="rider-delivery-success-destination">
+                Added to Completed Today
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss delivery completion message"
+              onClick={() => setDeliverySuccess(null)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {deliveryAlert && (
           <div className="rider-assignment-alert" role="alert" aria-live="assertive">
             <span className="rider-assignment-alert-icon" aria-hidden="true">!</span>
-            <p>{assignmentAlert}</p>
+            <p>{deliveryAlert}</p>
             <button
               type="button"
               aria-label="Dismiss new delivery alert"
-              onClick={() => setAssignmentAlert("")}
+              onClick={() => setDeliveryAlert("")}
             >
               ×
             </button>
@@ -1472,27 +1652,29 @@ function RiderDashboard() {
               <div className="rider-dashboard-empty" role="status">
                 Loading your deliveries...
               </div>
-            ) : activeOrders.length === 0 ? (
-              <div className="rider-dashboard-empty">
-                <span aria-hidden="true">✓</span>
-                <h2>No active deliveries</h2>
-                <p>New assignments will appear here in real time.</p>
-              </div>
             ) : (
-              activeOrders.map((order) => (
-                <DeliveryCard
-                  key={order.id}
-                  order={order}
-                  checkedItems={checkedItems[order.id]}
-                  processing={processingOrderId === order.id}
-                  qrVerified={qrVerifiedOrderIds.has(order.id)}
-                  qrVerificationMessage={qrVerificationMessages[order.id]}
-                  onToggleItem={handleToggleChecklistItem}
-                  onConfirmPickup={handleConfirmPickup}
-                  onMarkDelivered={openDeliveryConfirmation}
-                  onScanCustomerQr={handleOpenCustomerQrScanner}
-                />
-              ))
+              activeOrders.length === 0 ? (
+                <div className="rider-dashboard-empty">
+                  <span aria-hidden="true">✓</span>
+                  <h2>No active deliveries</h2>
+                  <p>Scan a customer Order QR to inspect and start a ready delivery.</p>
+                </div>
+              ) : (
+                activeOrders.map((order) => (
+                  <DeliveryCard
+                    key={order.id}
+                    order={order}
+                    checkedItems={checkedItems[order.id]}
+                    processing={processingOrderId === order.id}
+                    qrVerified={qrVerifiedOrderIds.has(order.id)}
+                    qrVerificationMessage={qrVerificationMessages[order.id]}
+                    onToggleItem={handleToggleChecklistItem}
+                    onConfirmPickup={handleConfirmPickup}
+                    onMarkDelivered={openDeliveryConfirmation}
+                    onScanCustomerQr={handleOpenCustomerQrScanner}
+                  />
+                ))
+              )
             )}
           </section>
         ) : (
@@ -1550,6 +1732,7 @@ function RiderDashboard() {
           onClose={handleCloseOrderInspection}
           onScanAgain={handleScanAgain}
           onSwitchOrder={handleSwitchScannedOrder}
+          onStartDelivery={handleConfirmPickup}
           onConfirmDelivery={openDeliveryConfirmation}
         />
       )}

@@ -12,10 +12,8 @@ import {
   doc,
   getDoc,
   onSnapshot,
-  query,
   serverTimestamp,
   updateDoc,
-  where,
   writeBatch,
 } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
@@ -24,10 +22,11 @@ import { NavLink, useNavigate, useSearchParams } from "react-router-dom";
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
 import OrderQrScannerModal from "../components/OrderQrScannerModal";
+import WorkspaceProfileBadge from "../components/WorkspaceProfileBadge";
 import { useAuth } from "../context/Authcontext";
 import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
-import { getEffectiveRole } from "../utils/userRole";
+import { getEffectiveRole, getWorkspaceRoleLabel } from "../utils/userRole";
 import { listBlockedPhones } from "../services/blockedPhoneService";
 import PhoneBlockControl from "../components/PhoneBlockControl";
 import {
@@ -70,6 +69,7 @@ const REQUEST_STATUS_OPTIONS = [
   "approved",
   "rejected",
 ];
+const RECEIPT_ZOOM_SCALE = 2;
 
 const DEFAULT_REJECTION_REASON =
   "We are unable to fulfill this order request at this time.";
@@ -165,17 +165,6 @@ const isDeliveryOrder = (order) =>
   normalizeOrderType(order?.orderType) === "delivery"
   || normalizeOrderType(order?.fulfillmentType) === "delivery";
 
-const hasDeliveryPickupStarted = (order) =>
-  Boolean(order?.pickedUpAt)
-  || ["Out for Delivery", "Delivered", "Completed", "Unreachable"].includes(
-    order?.status,
-  );
-
-const getRiderName = (rider) =>
-  typeof rider?.Name === "string" && rider.Name.trim()
-    ? rider.Name.trim()
-    : "Name unavailable";
-
 const OverviewStatIcon = ({ name }) => {
   const icons = {
     orders: (
@@ -240,6 +229,80 @@ const OrderViewIcon = ({ name }) => (
     )}
   </svg>
 );
+
+const getFirstImageUrl = (...values) => {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const nestedImageUrl = [
+        value.url,
+        value.src,
+        value.imageUrl,
+        value.imageURL,
+        value.photoUrl,
+        value.photoURL,
+      ].find((candidate) =>
+        typeof candidate === "string" && candidate.trim(),
+      );
+      if (nestedImageUrl) return nestedImageUrl.trim();
+    }
+  }
+  return "";
+};
+
+const normalizeMenuItemName = (name) =>
+  typeof name === "string"
+    ? name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase()
+    : "";
+
+const resolveOrderItemImageUrl = (item, menuItemsById) => {
+  const snapshotImageUrl = getFirstImageUrl(
+    item?.image,
+    item?.imageUrl,
+    item?.imageURL,
+    item?.photoUrl,
+    item?.photoURL,
+    item?.img,
+    item?.thumbnail,
+    item?.thumbnailUrl,
+    item?.thumbnailURL,
+  );
+  if (snapshotImageUrl) return snapshotImageUrl;
+  if (!menuItemsById) return "";
+
+  const itemIds = [item?.menuItemId, item?.id].filter(
+    (id) => typeof id === "string" && id.trim(),
+  );
+  const matchingMenuItems = itemIds
+    .map((id) => menuItemsById.get(id.trim()))
+    .filter(Boolean);
+  const normalizedName = normalizeMenuItemName(item?.name || item?.title);
+  if (normalizedName) {
+    const menuItemByName = [...menuItemsById.values()].find(
+      (menuItem) =>
+        normalizeMenuItemName(menuItem?.name) === normalizedName,
+    );
+    if (menuItemByName) matchingMenuItems.push(menuItemByName);
+  }
+
+  for (const menuItem of matchingMenuItems) {
+    const imageUrl = getFirstImageUrl(
+      menuItem.image,
+      menuItem.imageUrl,
+      menuItem.imageURL,
+      menuItem.photoUrl,
+      menuItem.photoURL,
+      menuItem.img,
+      menuItem.thumbnail,
+      menuItem.thumbnailUrl,
+      menuItem.thumbnailURL,
+    );
+    if (imageUrl) return imageUrl;
+  }
+  return "";
+};
 
 const OrderItemThumbnail = ({ imageUrl }) => {
   const [imageFailed, setImageFailed] = useState(false);
@@ -502,14 +565,6 @@ function RequestQrPaymentDetails({
                 <img src={paymentProofUrl} alt="Customer GCash receipt preview" />
                 <span>Enlarge receipt</span>
               </button>
-              <a
-                className="order-payment-proof-link"
-                href={paymentProofUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open original
-              </a>
             </div>
           ) : (
             <p className="request-gcash-missing">
@@ -526,17 +581,9 @@ function AdminOrders() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { role, user } = useAuth();
-  const roleLabel = role === "admin" ? "Admin" : "Staff";
-  const profileName =
-    user?.displayName ||
-    auth.currentUser?.displayName ||
-    (role === "admin" ? "Cafe Admin" : "Cafe Staff");
+  const roleLabel = getWorkspaceRoleLabel(role) || "Café Staff";
 
   const [orders, setOrders] = useState([]);
-  const [riders, setRiders] = useState([]);
-  const [ridersLoading, setRidersLoading] = useState(true);
-  const [ridersError, setRidersError] = useState("");
-  const [riderSelectionsByOrderId, setRiderSelectionsByOrderId] = useState({});
   const [orderRequests, setOrderRequests] = useState([]);
   const [paymentSelectionsByRequestId, setPaymentSelectionsByRequestId] =
     useState(() => new Map());
@@ -578,6 +625,12 @@ function AdminOrders() {
   const [copiedOrderId, setCopiedOrderId] = useState("");
   const [copiedPaymentReference, setCopiedPaymentReference] = useState("");
   const [receiptPreview, setReceiptPreview] = useState(null);
+  const [receiptZoom, setReceiptZoom] = useState({
+    scale: 1,
+    x: 0,
+    y: 0,
+  });
+  const [receiptIsPanning, setReceiptIsPanning] = useState(false);
   const [approvalDialogRequest, setApprovalDialogRequest] = useState(null);
   const [approvalDialogLoading, setApprovalDialogLoading] = useState(false);
   const [approvalDialogError, setApprovalDialogError] = useState("");
@@ -604,6 +657,10 @@ function AdminOrders() {
   const approvalInProgressIds = useRef(new Set());
   const approvalDialogRef = useRef(null);
   const receiptDialogRef = useRef(null);
+  const receiptImageViewportRef = useRef(null);
+  const receiptImageRef = useRef(null);
+  const receiptPointerDragRef = useRef(null);
+  const ordersUnsubscribeRef = useRef(null);
   const orderRequestsUnsubscribeRef = useRef(null);
   const orderRequestsListenerGenerationRef = useRef(0);
   const orderRequestsRef = useRef([]);
@@ -615,38 +672,6 @@ function AdminOrders() {
   const paymentSelectionsByRequestIdRef = useRef(new Map());
   const paymentSelectionLoadsRef = useRef(new Set());
   const paymentSelectionsLoadedRef = useRef(false);
-
-  useEffect(() => {
-    const ridersQuery = query(
-      collection(db, "users"),
-      where("role", "==", "rider"),
-    );
-
-    return onSnapshot(
-      ridersQuery,
-      (snapshot) => {
-        const ridersList = snapshot.docs
-          .map((riderDoc) => ({
-            id: riderDoc.id,
-            ...riderDoc.data(),
-          }))
-          .sort((firstRider, secondRider) =>
-            getRiderName(firstRider).localeCompare(getRiderName(secondRider)),
-          );
-        setRiders(ridersList);
-        setRidersError("");
-        setRidersLoading(false);
-      },
-      (ridersLoadError) => {
-        console.error("Unable to load delivery riders:", ridersLoadError);
-        setRiders([]);
-        setRidersError(
-          "Unable to load rider availability. Refresh and try again.",
-        );
-        setRidersLoading(false);
-      },
-    );
-  }, []);
 
   const getNotificationAudioContext = useCallback(() => {
     const AudioContextConstructor =
@@ -771,6 +796,91 @@ function AdminOrders() {
     }
   }, [receiptPreview]);
 
+  const resetReceiptZoom = useCallback(() => {
+    receiptPointerDragRef.current = null;
+    setReceiptIsPanning(false);
+    setReceiptZoom({ scale: 1, x: 0, y: 0 });
+  }, []);
+
+  const openReceiptPreview = useCallback((preview) => {
+    resetReceiptZoom();
+    setReceiptPreview(preview);
+  }, [resetReceiptZoom]);
+
+  const clampReceiptPan = (x, y, scale) => {
+    const viewport = receiptImageViewportRef.current;
+    const image = receiptImageRef.current;
+    if (!viewport || !image) return { x, y };
+
+    const maxX = Math.max(
+      0,
+      (image.offsetWidth * scale - viewport.clientWidth) / 2,
+    );
+    const maxY = Math.max(
+      0,
+      (image.offsetHeight * scale - viewport.clientHeight) / 2,
+    );
+    return {
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
+    };
+  };
+
+  const handleReceiptImageDoubleClick = (event) => {
+    event.preventDefault();
+    if (receiptZoom.scale > 1) {
+      resetReceiptZoom();
+      return;
+    }
+
+    const viewport = receiptImageViewportRef.current;
+    if (!viewport) return;
+
+    const bounds = viewport.getBoundingClientRect();
+    const x = (bounds.left + bounds.width / 2 - event.clientX)
+      * (RECEIPT_ZOOM_SCALE - 1);
+    const y = (bounds.top + bounds.height / 2 - event.clientY)
+      * (RECEIPT_ZOOM_SCALE - 1);
+    const pan = clampReceiptPan(x, y, RECEIPT_ZOOM_SCALE);
+    setReceiptZoom({ scale: RECEIPT_ZOOM_SCALE, ...pan });
+  };
+
+  const handleReceiptPointerDown = (event) => {
+    if (receiptZoom.scale === 1 || event.button !== 0) return;
+
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    receiptPointerDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: receiptZoom.x,
+      originY: receiptZoom.y,
+    };
+    setReceiptIsPanning(true);
+  };
+
+  const handleReceiptPointerMove = (event) => {
+    const drag = receiptPointerDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    event.preventDefault();
+    const pan = clampReceiptPan(
+      drag.originX + event.clientX - drag.startX,
+      drag.originY + event.clientY - drag.startY,
+      receiptZoom.scale,
+    );
+    setReceiptZoom((currentZoom) => ({ ...currentZoom, ...pan }));
+  };
+
+  const handleReceiptPointerEnd = (event) => {
+    const drag = receiptPointerDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    receiptPointerDragRef.current = null;
+    setReceiptIsPanning(false);
+  };
+
   const loadRequestPaymentSelections = useCallback(async (requests) => {
     if (!paymentSelectionsLoadedRef.current) return;
 
@@ -857,6 +967,33 @@ function AdminOrders() {
         loadAdminOrderPaymentDetails(auth.currentUser?.uid),
       ]);
 
+      const legacyClaimableOrderDocs = ordersSnapshot.docs.filter(
+        (orderDoc) => {
+          const order = orderDoc.data();
+          return (
+            order.status === "Ready"
+            && isDeliveryOrder(order)
+            && !Object.hasOwn(order, "assignedRiderId")
+          );
+        },
+      );
+      const legacyClaimableOrderIds = new Set(
+        legacyClaimableOrderDocs.map((orderDoc) => orderDoc.id),
+      );
+      for (
+        let offset = 0;
+        offset < legacyClaimableOrderDocs.length;
+        offset += 500
+      ) {
+        const batch = writeBatch(db);
+        legacyClaimableOrderDocs
+          .slice(offset, offset + 500)
+          .forEach((orderDoc) => {
+            batch.update(orderDoc.ref, { assignedRiderId: null });
+          });
+        await batch.commit();
+      }
+
       const nextPaymentDetails = new Map(
         paymentSelectionsByRequestIdRef.current,
       );
@@ -872,6 +1009,8 @@ function AdminOrders() {
           const order = orderDoc.data();
           const payment = paymentDetails.get(orderDoc.id);
           const paymentMethod = order.paymentMethod || payment?.method;
+          const isLegacyClaimableOrder =
+            legacyClaimableOrderIds.has(orderDoc.id);
           const hasCheckoutPaymentData = Boolean(
             order.paymentReference
             || order.paymentProofUrl
@@ -885,6 +1024,7 @@ function AdminOrders() {
           return {
             id: orderDoc.id,
             ...order,
+            ...(isLegacyClaimableOrder ? { assignedRiderId: null } : {}),
             paymentMethod,
             paymentTiming: order.paymentTiming || payment?.timing,
             paymentStatus: paymentMethod === "cash"
@@ -1083,6 +1223,8 @@ function AdminOrders() {
       auth,
       async (currentUser) => {
         orderRequestsListenerGenerationRef.current += 1;
+        ordersUnsubscribeRef.current?.();
+        ordersUnsubscribeRef.current = null;
         orderRequestsUnsubscribeRef.current?.();
         orderRequestsUnsubscribeRef.current = null;
 
@@ -1136,6 +1278,52 @@ function AdminOrders() {
 
           subscribeOrderRequests();
           await Promise.all([loadOrders(), loadBlockedPhones()]);
+          if (!effectIsActive) {
+            return;
+          }
+
+          ordersUnsubscribeRef.current = onSnapshot(
+            collection(db, "orders"),
+            { includeMetadataChanges: true },
+            (ordersSnapshot) => {
+              if (ordersSnapshot.metadata.fromCache) {
+                return;
+              }
+
+              const latestOrdersById = new Map(
+                ordersSnapshot.docs.map((orderDoc) => [
+                  orderDoc.id,
+                  orderDoc.data(),
+                ]),
+              );
+              setOrders((currentOrders) =>
+                currentOrders.map((order) => {
+                  const latestOrder = latestOrdersById.get(order.id);
+                  if (!latestOrder) return order;
+
+                  return {
+                    ...order,
+                    status: latestOrder.status || order.status,
+                    deliveredAt: latestOrder.deliveredAt ?? order.deliveredAt,
+                    completedAt: latestOrder.completedAt ?? order.completedAt,
+                    completedBy: latestOrder.completedBy ?? order.completedBy,
+                    deliveryNotes:
+                      latestOrder.deliveryNotes ?? order.deliveryNotes,
+                    updatedAt: latestOrder.updatedAt ?? order.updatedAt,
+                  };
+                }),
+              );
+            },
+            (ordersListenerError) => {
+              console.error(
+                "Error listening to order status changes:",
+                ordersListenerError,
+              );
+              setError(
+                "Unable to keep order statuses updated. Refresh orders to retry.",
+              );
+            },
+          );
         } catch (accessError) {
           console.error(
             "Error checking staff access:",
@@ -1154,6 +1342,8 @@ function AdminOrders() {
     return () => {
       effectIsActive = false;
       unsubscribe();
+      ordersUnsubscribeRef.current?.();
+      ordersUnsubscribeRef.current = null;
       orderRequestsListenerGenerationRef.current += 1;
       orderRequestsUnsubscribeRef.current?.();
       orderRequestsUnsubscribeRef.current = null;
@@ -1309,114 +1499,6 @@ function AdminOrders() {
       window.clearTimeout(timeoutId);
     };
   }, [activeView, highlightedOrderId]);
-
-  const handleAssignRider = async (order) => {
-    const selectedRiderId = riderSelectionsByOrderId[order.id];
-    const selectedRider = riders.find(
-      (rider) => rider.id === selectedRiderId,
-    );
-    const selectedRiderName = getRiderName(selectedRider);
-    const currentStatus = order.status || "Pending";
-    const customerId = order.userId || order.customerId;
-    const assignedRiderName = selectedRider?.Name;
-
-    if (!isDeliveryOrder(order)) {
-      setNotice("Riders can only be assigned to delivery orders.");
-      setNoticeIsError(true);
-      return;
-    }
-    if (
-      hasDeliveryPickupStarted(order)
-      || ["Cancelled", "Rejected"].includes(currentStatus)
-    ) {
-      setNotice("This order can no longer be assigned or reassigned.");
-      setNoticeIsError(true);
-      return;
-    }
-    if (!selectedRider || selectedRider.isAvailable !== true) {
-      setNotice("Select an On-Duty rider before assigning this order.");
-      setNoticeIsError(true);
-      return;
-    }
-    if (selectedRiderName === "Name unavailable") {
-      setNotice("The selected rider profile is missing a name.");
-      setNoticeIsError(true);
-      return;
-    }
-    if (selectedRider.id === order.assignedRiderId) {
-      setNotice("Choose a different On-Duty rider to reassign this order.");
-      setNoticeIsError(true);
-      return;
-    }
-    if (typeof customerId !== "string" || !customerId.trim()) {
-      setNotice("The customer account could not be verified for notifications.");
-      setNoticeIsError(true);
-      return;
-    }
-
-    try {
-      setUpdatingId(order.id);
-      setNotice("");
-      const batch = writeBatch(db);
-      const orderUpdate = {
-        assignedRiderId: selectedRider.id,
-        assignedRiderName,
-        assignedAt: serverTimestamp(),
-      };
-
-      if (["Pending", "Preparing"].includes(currentStatus)) {
-        orderUpdate.status = "Ready for Delivery";
-      }
-
-      batch.update(doc(db, "orders", order.id), orderUpdate);
-      batch.set(doc(collection(db, "notifications")), {
-        userId: selectedRider.id,
-        type: "order",
-        itemId: order.id,
-        title: "New delivery assigned",
-        message: `Order ${order.id} has been assigned to you.`,
-        isRead: false,
-        createdAt: serverTimestamp(),
-      });
-      batch.set(doc(collection(db, "notifications")), {
-        userId: customerId,
-        type: "order",
-        itemId: order.id,
-        title: "Delivery rider assigned",
-        message: `${selectedRiderName} has been assigned to deliver your order.`,
-        isRead: false,
-        createdAt: serverTimestamp(),
-      });
-
-      await batch.commit();
-      setOrders((currentOrders) =>
-        currentOrders.map((currentOrder) =>
-          currentOrder.id === order.id
-            ? {
-                ...currentOrder,
-                assignedRiderId: selectedRider.id,
-                assignedRiderName,
-                status: orderUpdate.status || currentOrder.status,
-              }
-            : currentOrder
-        )
-      );
-      setRiderSelectionsByOrderId((currentSelections) => ({
-        ...currentSelections,
-        [order.id]: "",
-      }));
-      setNotice(`Order assigned to ${selectedRiderName}.`);
-      setNoticeIsError(false);
-    } catch (assignmentError) {
-      console.error("Unable to assign delivery rider:", assignmentError);
-      setNotice(
-        "Unable to assign the rider. Confirm the rider is still On Duty and the order has not been picked up.",
-      );
-      setNoticeIsError(true);
-    } finally {
-      setUpdatingId(null);
-    }
-  };
 
   const handleCopyOrderId = async (orderId) => {
     try {
@@ -1648,6 +1730,11 @@ function AdminOrders() {
 
   const handleStatusChange = async (orderId, newStatus) => {
     const order = orders.find((currentOrder) => currentOrder.id === orderId);
+    const initializeClaimQueue =
+      newStatus === "Ready"
+      && order?.status !== "Ready"
+      && isDeliveryOrder(order)
+      && !Object.hasOwn(order || {}, "assignedRiderId");
 
     try {
       setUpdatingId(orderId);
@@ -1661,6 +1748,7 @@ function AdminOrders() {
         userIdField: "customerId",
         type: "order",
         newStatus,
+        initializeDeliveryClaimQueue: initializeClaimQueue,
         title: "Order status updated",
         message: (status) => (
           status === "Out for Delivery"
@@ -1685,6 +1773,7 @@ function AdminOrders() {
             ? {
                 ...order,
                 status: newStatus,
+                ...(initializeClaimQueue ? { assignedRiderId: null } : {}),
               }
             : order
         )
@@ -2218,7 +2307,7 @@ function AdminOrders() {
           <span>
             <strong>Cactus Café</strong>
             <small>
-              {role === "admin" ? "ADMIN WORKSPACE" : "STAFF WORKSPACE"}
+              {roleLabel.toUpperCase()} WORKSPACE
             </small>
           </span>
         </NavLink>
@@ -2264,7 +2353,7 @@ function AdminOrders() {
           </button>
           <div className="admin-orders-heading">
             <p className="admin-orders-eyebrow">
-              {role === "admin" ? "ADMIN OPERATIONS" : "STAFF OPERATIONS"}
+              {roleLabel.toUpperCase()} OPERATIONS
             </p>
             <h1>Order Management</h1>
             <p>Review requests, track fulfillment, and keep customers informed.</p>
@@ -2300,23 +2389,7 @@ function AdminOrders() {
               </svg>
               <span>{soundEnabled ? "Sound On" : "Muted"}</span>
             </button>
-            <div
-              className="admin-orders-profile"
-              role="group"
-              aria-label={`${roleLabel} account: ${profileName}`}
-            >
-              <span className="admin-orders-profile-avatar" aria-hidden="true">
-                {profileName.slice(0, 1).toUpperCase()}
-              </span>
-              <span className="admin-orders-profile-copy">
-                <strong>{profileName}</strong>
-                <small
-                  className={`admin-orders-profile-role is-${roleLabel.toLowerCase()}`}
-                >
-                  {roleLabel}
-                </small>
-              </span>
-            </div>
+            <WorkspaceProfileBadge user={user} role={role} />
           </div>
         </header>
 
@@ -3095,7 +3168,7 @@ function AdminOrders() {
                           total={requestOrderTotal}
                           copiedPaymentReference={copiedPaymentReference}
                           onCopyReference={handleCopyPaymentReference}
-                          onOpenReceipt={setReceiptPreview}
+                          onOpenReceipt={openReceiptPreview}
                         />
                       )}
                       {!requestPayment.method && (
@@ -3197,7 +3270,7 @@ function AdminOrders() {
                   totalUnavailableLabel="Unavailable"
                   copiedPaymentReference={copiedPaymentReference}
                   onCopyReference={handleCopyPaymentReference}
-                  onOpenReceipt={setReceiptPreview}
+                  onOpenReceipt={openReceiptPreview}
                 />
               )}
               {!approvalDialogPayment.method && (
@@ -3427,7 +3500,10 @@ function AdminOrders() {
           ref={receiptDialogRef}
           className="order-receipt-dialog"
           aria-labelledby="order-receipt-dialog-title"
-          onClose={() => setReceiptPreview(null)}
+          onClose={() => {
+            resetReceiptZoom();
+            setReceiptPreview(null);
+          }}
           onClick={(event) => {
             if (event.target === event.currentTarget) {
               receiptDialogRef.current?.close();
@@ -3467,17 +3543,33 @@ function AdminOrders() {
                   </strong>
                 </span>
               </div>
-              <img
-                src={receiptPreview.url}
-                alt={`GCash receipt for order ${receiptPreview.orderId}`}
-              />
-              <a
-                href={receiptPreview.url}
-                target="_blank"
-                rel="noreferrer"
+              <div
+                ref={receiptImageViewportRef}
+                className={`order-receipt-image-viewport${receiptZoom.scale > 1 ? " is-zoomed" : ""}${receiptIsPanning ? " is-panning" : ""}`}
+                onDoubleClick={handleReceiptImageDoubleClick}
+                onPointerDown={handleReceiptPointerDown}
+                onPointerMove={handleReceiptPointerMove}
+                onPointerUp={handleReceiptPointerEnd}
+                onPointerCancel={handleReceiptPointerEnd}
+                onLostPointerCapture={handleReceiptPointerEnd}
+                role="group"
+                aria-label="GCash payment receipt. Double-click to zoom; drag to pan when zoomed."
               >
-                Open original in a new tab
-              </a>
+                <img
+                  ref={receiptImageRef}
+                  src={receiptPreview.url}
+                  alt={`GCash receipt for order ${receiptPreview.orderId}`}
+                  draggable="false"
+                  style={{
+                    transform: `translate3d(${receiptZoom.x}px, ${receiptZoom.y}px, 0) scale(${receiptZoom.scale})`,
+                  }}
+                />
+                {receiptZoom.scale > 1 && (
+                  <span className="order-receipt-zoom-badge" role="status">
+                    2× zoomed · Drag to pan · Double-click to reset
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </dialog>
@@ -3666,22 +3758,6 @@ function AdminOrders() {
                   "rejected",
                 ].includes(order.paymentStatus);
               const isDelivery = isDeliveryOrder(order);
-              const pickupStarted = hasDeliveryPickupStarted(order);
-              const selectedRiderId =
-                riderSelectionsByOrderId[order.id] || "";
-              const selectedRider = riders.find(
-                (rider) => rider.id === selectedRiderId,
-              );
-              const canAssignRider =
-                isDelivery
-                && !pickupStarted
-                && !["Cancelled", "Rejected"].includes(status);
-              const assignedRiderName = order.assignedRiderName
-                || getRiderName(
-                  riders.find(
-                    (rider) => rider.id === order.assignedRiderId,
-                  ),
-                );
 
               return (
                 <article
@@ -3800,84 +3876,6 @@ function AdminOrders() {
                     </div>
                   </div>
 
-                  {isDelivery && (
-                    <section
-                      className="rider-assignment-panel"
-                      aria-label="Delivery rider assignment"
-                    >
-                      <div className="rider-assignment-current">
-                        <span className="order-label">ASSIGNED RIDER</span>
-                        {order.assignedRiderId ? (
-                          <span className="rider-assignment-badge">
-                            {assignedRiderName}
-                          </span>
-                        ) : (
-                          <span className="rider-assignment-unassigned">
-                            Unassigned
-                          </span>
-                        )}
-                      </div>
-                      <div className="rider-assignment-controls">
-                        <select
-                          aria-label={`Select an On-Duty rider for order ${order.id}`}
-                          value={selectedRiderId}
-                          disabled={
-                            !canAssignRider
-                            || Boolean(updatingId)
-                            || ridersLoading
-                            || Boolean(ridersError)
-                          }
-                          onChange={(event) =>
-                            setRiderSelectionsByOrderId((currentSelections) => ({
-                              ...currentSelections,
-                              [order.id]: event.target.value,
-                            }))
-                          }
-                        >
-                          <option value="">Select a rider</option>
-                          {riders.map((rider) => (
-                            <option
-                              key={rider.id}
-                              value={rider.id}
-                              disabled={
-                                rider.isAvailable !== true
-                                || getRiderName(rider) === "Name unavailable"
-                              }
-                            >
-                              {getRiderName(rider)} —{" "}
-                              {rider.isAvailable === true
-                                ? "On Duty"
-                                : "Off Duty"}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="rider-assignment-button"
-                          disabled={
-                            !canAssignRider
-                            || Boolean(updatingId)
-                            || ridersLoading
-                            || Boolean(ridersError)
-                            || selectedRider?.isAvailable !== true
-                            || getRiderName(selectedRider) === "Name unavailable"
-                            || selectedRiderId === order.assignedRiderId
-                          }
-                          onClick={() => handleAssignRider(order)}
-                        >
-                          {updatingId === order.id
-                            ? "Assigning..."
-                            : "Assign Rider"}
-                        </button>
-                      </div>
-                      {!canAssignRider && order.assignedRiderId && (
-                        <p className="rider-assignment-lock-note">
-                          Assignment is locked after pickup or order completion.
-                        </p>
-                      )}
-                    </section>
-                  )}
-
                   <details
                     className="order-details"
                     onToggle={(event) => {
@@ -3896,15 +3894,9 @@ function AdminOrders() {
 
                         {orderItems.length > 0 ? (
                           orderItems.map((item, index) => {
-                            const menuItem = menuItemsById?.get(item.id);
-                            const imageUrl = [
-                              menuItem?.imageUrl,
-                              item.imageUrl,
-                              menuItem?.image,
-                              item.image,
-                            ].find(
-                              (value) =>
-                                typeof value === "string" && value.trim()
+                            const imageUrl = resolveOrderItemImageUrl(
+                              item,
+                              menuItemsById,
                             );
 
                             return (
@@ -3912,7 +3904,10 @@ function AdminOrders() {
                                 className="admin-order-item"
                                 key={`${order.id}-${index}`}
                               >
-                                <OrderItemThumbnail imageUrl={imageUrl} />
+                                <OrderItemThumbnail
+                                  key={`${order.id}-${index}-${imageUrl}`}
+                                  imageUrl={imageUrl}
+                                />
 
                                 <div>
                                   <strong>
@@ -4056,7 +4051,7 @@ function AdminOrders() {
                                       <button
                                         type="button"
                                         className="order-payment-proof-preview"
-                                        onClick={() => setReceiptPreview({
+                                        onClick={() => openReceiptPreview({
                                           orderId: order.id,
                                           reference: order.paymentReference || "",
                                           total: order.total,
@@ -4070,14 +4065,6 @@ function AdminOrders() {
                                         />
                                         <span>Enlarge receipt</span>
                                       </button>
-                                      <a
-                                        className="order-payment-proof-link"
-                                        href={order.paymentProofUrl}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                      >
-                                        Open original
-                                      </a>
                                     </div>
                                   </div>
                                 )}

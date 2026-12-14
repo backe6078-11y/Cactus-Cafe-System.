@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   collection,
   doc,
@@ -11,8 +11,11 @@ import {
 import { onAuthStateChanged } from "firebase/auth";
 import { Link, useNavigate } from "react-router-dom";
 
+import { useAuth } from "../context/Authcontext";
 import { auth, db } from "../services/firebase";
+import { markCustomerNotificationsAsRead } from "../services/notificationService";
 import { maskCustomerName } from "../utils/maskCustomerName";
+import { playNotificationChime } from "../utils/notificationChime";
 import "../styles/MyReviews.css";
 
 const RATING_OPTIONS = [
@@ -42,6 +45,11 @@ const isCompletedOrder = (status) => {
 
 function MyReviews() {
   const navigate = useNavigate();
+  const {
+    user: authUser,
+    role,
+    setCustomerPageNotification,
+  } = useAuth();
 
   const [user, setUser] = useState(null);
   const [reviews, setReviews] = useState([]);
@@ -54,6 +62,61 @@ function MyReviews() {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("");
   const [loadError, setLoadError] = useState("");
+  const lastReviewNoticeKeyRef = useRef("");
+  const reviewNoticeSequenceRef = useRef(0);
+
+  const hasActiveReviewNotice = Boolean(message || ordersError || loadError);
+  const reviewNoticeKey = [
+    message && `message:${messageType}:${message}`,
+    ordersError && `orders:${ordersError}`,
+    loadError && `load:${loadError}`,
+  ].filter(Boolean).join("|");
+
+  useEffect(() => {
+    if (
+      role !== "customer"
+      || !authUser?.uid
+      || !hasActiveReviewNotice
+    ) {
+      return undefined;
+    }
+
+    const userId = authUser.uid;
+    setCustomerPageNotification(userId, "reviews", true);
+    return () => setCustomerPageNotification(userId, "reviews", false);
+  }, [
+    authUser?.uid,
+    hasActiveReviewNotice,
+    role,
+    setCustomerPageNotification,
+  ]);
+
+  useEffect(() => {
+    if (role !== "customer" || !authUser?.uid || !reviewNoticeKey) {
+      lastReviewNoticeKeyRef.current = "";
+      return;
+    }
+
+    const noticeIdentity = `${authUser.uid}:reviews:${reviewNoticeKey}`;
+    if (lastReviewNoticeKeyRef.current === noticeIdentity) return;
+    lastReviewNoticeKeyRef.current = noticeIdentity;
+    reviewNoticeSequenceRef.current += 1;
+    void playNotificationChime(
+      `customer:${authUser.uid}:reviews:${Date.now()}:${reviewNoticeSequenceRef.current}`,
+    );
+  }, [authUser?.uid, reviewNoticeKey, role]);
+
+  useEffect(() => {
+    if (role !== "customer" || !authUser?.uid) return;
+
+    void markCustomerNotificationsAsRead({
+      database: db,
+      userId: authUser.uid,
+      types: ["review", "reviews", "my_review", "my_reviews"],
+    }).catch((notificationError) => {
+      console.error("Unable to mark review notifications as read:", notificationError);
+    });
+  }, [authUser?.uid, role]);
 
   const loadReviews = useCallback(async (currentUser) => {
     try {

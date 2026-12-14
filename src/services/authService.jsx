@@ -16,6 +16,7 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "./firebase";
+import { normalizeEmailAddress } from "../utils/email";
 
 const POLICY_VERSION = "2026-11-16-v1";
 
@@ -105,13 +106,23 @@ const createCustomerProfile = async (
   nameFields,
 ) => {
   const userRef = doc(db, "users", user.uid);
+  const normalizedEmail = normalizeEmailAddress(user.email);
   try {
     return await runTransaction(db, async (transaction) => {
       const userSnapshot = await transaction.get(userRef);
 
       if (userSnapshot.exists()) {
+        const profile = userSnapshot.data();
+        if (normalizedEmail && profile.email !== normalizedEmail) {
+          transaction.update(userRef, { email: normalizedEmail });
+          return {
+            profile: { ...profile, email: normalizedEmail },
+            created: false,
+          };
+        }
+
         return {
-          profile: userSnapshot.data(),
+          profile,
           created: false,
         };
       }
@@ -126,7 +137,7 @@ const createCustomerProfile = async (
               lastName: nameFields.lastName,
             }
           : {}),
-        email: user.email || "",
+        email: normalizedEmail,
         ...(photoURL !== undefined ? { photoURL } : {}),
         role: "customer",
         createdAt: serverTimestamp(),

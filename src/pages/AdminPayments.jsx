@@ -9,9 +9,11 @@ import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
+import WorkspaceProfileBadge from "../components/WorkspaceProfileBadge";
 import { useAuth } from "../context/Authcontext";
 import { logout } from "../services/authService";
 import { normalizeOrderStatus } from "../utils/orderStatus.js";
+import { getWorkspaceRoleLabel } from "../utils/userRole";
 import {
   loadAdminQrVerificationQueue,
   loadAdminQrResolutionQueue,
@@ -929,7 +931,7 @@ function AdminPayments() {
 
       <aside
         className={`payments-sidebar${mobileNavigationOpen ? " is-open" : ""}`}
-        aria-label="Admin navigation"
+        aria-label={`${getWorkspaceRoleLabel(role) || "Café Staff"} navigation`}
       >
         <NavLink
           to="/admin/payments"
@@ -940,7 +942,7 @@ function AdminPayments() {
           <span>
             <strong>Cactus Café</strong>
             <small>
-              {role === "admin" ? "ADMIN WORKSPACE" : "STAFF WORKSPACE"}
+              {(getWorkspaceRoleLabel(role) || "Café Staff").toUpperCase()} WORKSPACE
             </small>
           </span>
         </NavLink>
@@ -995,10 +997,7 @@ function AdminPayments() {
               <span aria-hidden="true">/</span>
               <strong>Payment Management</strong>
             </div>
-            <div className="payments-admin-chip">
-              <span aria-hidden="true">●</span>
-              Admin workspace
-            </div>
+            <WorkspaceProfileBadge user={user} role={role} />
           </header>
 
           <div className="payments-content">

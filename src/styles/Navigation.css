@@ -66,6 +66,9 @@
 }
 
 .delivery-status-toast-copy > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: #1b4532;
   font-size: 9px;
   font-weight: 900;
@@ -429,6 +432,72 @@
   font-weight: 800;
 }
 
+.navbar-account-avatar-wrap {
+  position: relative;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  place-items: center;
+}
+
+.customer-live-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #28734a;
+  box-shadow:
+    0 0 0 1px rgba(40, 115, 74, 0.24),
+    0 1px 5px rgba(40, 115, 74, 0.28);
+  box-sizing: border-box;
+  animation: customer-live-dot-pulse 1.8s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.customer-live-dot--avatar {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  z-index: 2;
+  width: 11px;
+  height: 11px;
+  flex-basis: 11px;
+  border: 2px solid #fff;
+  pointer-events: none;
+}
+
+.customer-live-dot--menu {
+  margin-left: 1px;
+}
+
+.customer-live-dot--toast {
+  width: 7px;
+  height: 7px;
+  flex-basis: 7px;
+}
+
+@keyframes customer-live-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.68;
+    transform: scale(0.82);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .customer-live-dot {
+    animation: none;
+  }
+}
+
 .navbar-account-avatar img {
   width: 100%;
   height: 100%;
@@ -512,20 +581,6 @@
   transition:
     background-color 150ms ease,
     color 150ms ease;
-}
-
-.navbar-unread-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  margin-left: 1px;
-  border-radius: 50%;
-  background: var(--color-primary);
-  box-shadow: 0 0 0 2px var(--color-white);
-}
-
-.navbar-unread-dot.is-negative {
-  background: #d84a43;
 }
 
 .navbar-account-icon {
@@ -942,15 +997,10 @@
     font-size: 9px;
   }
 
-  .navbar.is-customer .navbar-profile-unread-dot {
-    position: absolute;
-    top: 7px;
-    right: calc(50% - 14px);
-    z-index: 1;
-    width: 9px;
-    height: 9px;
-    flex: 0 0 9px;
-    margin: 0;
+  .navbar.is-customer .navbar-account-avatar-wrap {
+    width: 19px;
+    height: 19px;
+    flex-basis: 19px;
     border: 1.5px solid #fff;
     box-shadow: 0 0 0 1px rgba(27, 59, 43, 0.14);
   }

@@ -5,17 +5,19 @@ import {
   doc,
   getDoc,
   onSnapshot,
+  serverTimestamp,
 } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
+import WorkspaceProfileBadge from "../components/WorkspaceProfileBadge";
 import { useAuth } from "../context/Authcontext";
 import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
 import { getReservationDateString } from "../services/orderingStatus";
-import { getEffectiveRole } from "../utils/userRole";
+import { getEffectiveRole, getWorkspaceRoleLabel } from "../utils/userRole";
 import { listBlockedPhones } from "../services/blockedPhoneService";
 import { updateStatusWithNotification } from "../services/notificationService";
 import PhoneBlockControl from "../components/PhoneBlockControl";
@@ -116,6 +118,38 @@ const formatPaymentStatus = (status) =>
     .replace(/_/g, " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 
+const getReservationPaymentAmount = (reservation) =>
+  Number(
+    reservation.amountPaidNow
+      ?? reservation.amountPaid
+      ?? reservation.totalReservationFee,
+  ) || 0;
+
+const hasSubmittedQrPayment = (reservation) =>
+  String(reservation.paymentMethod || "").trim().toLowerCase() === "qr"
+  && Boolean(
+    String(
+      reservation.paymentReference || reservation.referenceNumber || "",
+    ).trim(),
+  )
+  && Boolean(
+    typeof reservation.paymentProofUrl === "string"
+      && reservation.paymentProofUrl.trim(),
+  )
+  && Number(reservation.amountPaidNow ?? reservation.amountPaid) > 0;
+
+const hasConfirmedQrPayment = (reservation) =>
+  String(reservation.paymentMethod || "").trim().toLowerCase() === "qr"
+  && String(reservation.paymentStatus || "").trim().toLowerCase() === "paid"
+  && Number(reservation.amountPaidNow ?? reservation.amountPaid) > 0;
+
+const getReservationPaymentAmountLabel = (reservation) => {
+  if (!hasConfirmedQrPayment(reservation)) return "AMOUNT SUBMITTED";
+  return reservation.selectedPaymentOption === "half"
+    ? "GCASH ADVANCE PAID"
+    : "GCASH PAYMENT PAID";
+};
+
 const formatReservationDateForNotification = (reservation) => {
   const dateValue = reservation?.reservationDate || reservation?.date;
   const dateString = getReservationDateString(dateValue);
@@ -177,15 +211,27 @@ const ReservationStatIcon = ({ name }) => {
 
 function AdminReservations() {
   const navigate = useNavigate();
-  const { role } = useAuth();
+  const { role, user } = useAuth();
+  const workspaceRoleLabel = getWorkspaceRoleLabel(role) || "Café Staff";
 
   const receiptDialogRef = useRef(null);
+  const receiptImageViewportRef = useRef(null);
+  const receiptImageRef = useRef(null);
+  const receiptPointerDragRef = useRef(null);
   const reservationsUnsubscribeRef = useRef(null);
   const reservationsSnapshotInitializedRef = useRef(false);
   const knownReservationIdsRef = useRef(new Set());
   const [reservations, setReservations] = useState([]);
   const [newReservationIds, setNewReservationIds] = useState(() => new Set());
   const [receiptPreview, setReceiptPreview] = useState(null);
+  const [receiptZoom, setReceiptZoom] = useState({
+    scale: 1,
+    x: 0,
+    y: 0,
+    originX: 0,
+    originY: 0,
+  });
+  const [receiptIsPanning, setReceiptIsPanning] = useState(false);
   const [loading, setLoading] = useState(true);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -202,6 +248,28 @@ function AdminReservations() {
   const [arrivalFilter, setArrivalFilter] = useState(false);
   const [currentTime, setCurrentTime] = useState(() => new Date());
 
+  const resetReceiptZoom = useCallback(() => {
+    receiptPointerDragRef.current = null;
+    setReceiptIsPanning(false);
+    setReceiptZoom({
+      scale: 1,
+      x: 0,
+      y: 0,
+      originX: 0,
+      originY: 0,
+    });
+  }, []);
+
+  const openReceiptPreview = useCallback((preview) => {
+    resetReceiptZoom();
+    setReceiptPreview(preview);
+  }, [resetReceiptZoom]);
+
+  const closeReceiptPreview = useCallback(() => {
+    resetReceiptZoom();
+    setReceiptPreview(null);
+  }, [resetReceiptZoom]);
+
   useEffect(() => {
     const dialog = receiptDialogRef.current;
     if (!dialog) return;
@@ -212,6 +280,109 @@ function AdminReservations() {
       dialog.close();
     }
   }, [receiptPreview]);
+
+  const clampReceiptPan = (x, y, scale, originX, originY) => {
+    const viewport = receiptImageViewportRef.current;
+    const image = receiptImageRef.current;
+    if (!viewport || !image || !image.offsetWidth || !image.offsetHeight) {
+      return { x, y };
+    }
+
+    const clampAxis = (value, viewportSize, imageSize, origin) => {
+      const layoutOffset = (viewportSize - imageSize) / 2;
+      if (imageSize * scale <= viewportSize) {
+        return (
+          (viewportSize - imageSize * scale) / 2
+          - layoutOffset
+          - origin * (1 - scale)
+        );
+      }
+
+      const minimum = viewportSize
+        - layoutOffset
+        - origin
+        - scale * (imageSize - origin);
+      const maximum = -layoutOffset - origin * (1 - scale);
+      return Math.max(minimum, Math.min(maximum, value));
+    };
+
+    return {
+      x: clampAxis(x, viewport.clientWidth, image.offsetWidth, originX),
+      y: clampAxis(y, viewport.clientHeight, image.offsetHeight, originY),
+    };
+  };
+
+  const handleReceiptImageDoubleClick = (event) => {
+    event.preventDefault();
+    if (receiptZoom.scale > 1) {
+      resetReceiptZoom();
+      return;
+    }
+
+    const image = receiptImageRef.current;
+    if (!image?.naturalWidth) return;
+
+    const bounds = image.getBoundingClientRect();
+    const originX = Math.max(
+      0,
+      Math.min(bounds.width, event.clientX - bounds.left),
+    );
+    const originY = Math.max(
+      0,
+      Math.min(bounds.height, event.clientY - bounds.top),
+    );
+    const pan = clampReceiptPan(
+      0,
+      0,
+      2,
+      originX,
+      originY,
+    );
+    setReceiptZoom({
+      scale: 2,
+      ...pan,
+      originX,
+      originY,
+    });
+  };
+
+  const handleReceiptPointerDown = (event) => {
+    if (receiptZoom.scale === 1 || event.button !== 0) return;
+
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    receiptPointerDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: receiptZoom.x,
+      originY: receiptZoom.y,
+    };
+    setReceiptIsPanning(true);
+  };
+
+  const handleReceiptPointerMove = (event) => {
+    const drag = receiptPointerDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    event.preventDefault();
+    const pan = clampReceiptPan(
+      drag.originX + event.clientX - drag.startX,
+      drag.originY + event.clientY - drag.startY,
+      receiptZoom.scale,
+      receiptZoom.originX,
+      receiptZoom.originY,
+    );
+    setReceiptZoom((currentZoom) => ({ ...currentZoom, ...pan }));
+  };
+
+  const handleReceiptPointerEnd = (event) => {
+    const drag = receiptPointerDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    receiptPointerDragRef.current = null;
+    setReceiptIsPanning(false);
+  };
 
   const loadReservations = useCallback(async () => {
     try {
@@ -572,6 +743,36 @@ function AdminReservations() {
         userIdField: "userId",
         type: "reservation",
         newStatus,
+        getAdditionalUpdateFields: (currentReservation, targetStatus) => {
+          const currentStatus = String(currentReservation.status || "")
+            .trim()
+            .toLowerCase();
+          const paymentStatus = String(currentReservation.paymentStatus || "")
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, "_");
+          const isCompletionStatus = ["confirmed", "completed"].includes(
+            String(targetStatus).trim().toLowerCase(),
+          );
+          const isTerminalReservation =
+            ["cancelled", "rejected"].includes(currentStatus)
+            || ["rejected", "admin_review_required"].includes(paymentStatus);
+
+          if (
+            !isCompletionStatus
+            || isTerminalReservation
+            || paymentStatus === "paid"
+            || !hasSubmittedQrPayment(currentReservation)
+          ) {
+            return {};
+          }
+
+          return {
+            paymentStatus: "paid",
+            paymentStatusUpdatedAt: serverTimestamp(),
+            paymentStatusUpdatedBy: user.uid,
+          };
+        },
         title: isApproval
           ? "Table reservation approved"
           : "Reservation status updated",
@@ -583,7 +784,23 @@ function AdminReservations() {
       });
 
       if (!result.changed) {
-        setNotice(`Reservation status is already ${newStatus}.`);
+        if (result.paymentStatusUpdated) {
+          setReservations((currentReservations) =>
+            currentReservations.map((reservation) =>
+              reservation.id === reservationId
+                ? {
+                    ...reservation,
+                    paymentStatus: "paid",
+                    paymentStatusUpdatedAt: new Date(),
+                    paymentStatusUpdatedBy: user.uid,
+                  }
+                : reservation
+            )
+          );
+          setNotice("Reservation QR payment status updated to Paid.");
+        } else {
+          setNotice(`Reservation status is already ${newStatus}.`);
+        }
         return;
       }
 
@@ -599,14 +816,26 @@ function AdminReservations() {
             ? {
                 ...reservation,
                 status: newStatus,
+                ...(result.paymentStatusUpdated
+                  ? {
+                    paymentStatus: "paid",
+                    paymentStatusUpdatedAt: new Date(),
+                    paymentStatusUpdatedBy: user.uid,
+                  }
+                  : {}),
               }
             : reservation
         )
       );
 
-      setNotice(result.notificationCreated
+      const statusNotice = result.notificationCreated
         ? `Reservation status updated to ${newStatus}.`
-        : `Reservation status updated to ${newStatus}, but no customer ID was available for a notification.`);
+        : `Reservation status updated to ${newStatus}, but no customer ID was available for a notification.`;
+      setNotice(
+        result.paymentStatusUpdated
+          ? `${statusNotice} QR advance payment marked Paid.`
+          : statusNotice,
+      );
     } catch (updateError) {
       console.error(
         "Error updating reservation status:",
@@ -650,7 +879,7 @@ function AdminReservations() {
         className={`admin-reservations-sidebar ${
           mobileNavigationOpen ? "is-open" : ""
         }`}
-        aria-label="Admin navigation"
+        aria-label={`${workspaceRoleLabel} navigation`}
       >
         <NavLink
           to="/admin/menu"
@@ -663,7 +892,7 @@ function AdminReservations() {
           <span>
             <strong>Cactus Café</strong>
             <small>
-              {role === "admin" ? "ADMIN WORKSPACE" : "STAFF WORKSPACE"}
+              {workspaceRoleLabel.toUpperCase()} WORKSPACE
             </small>
           </span>
         </NavLink>
@@ -745,22 +974,7 @@ function AdminReservations() {
               </button>
             </div>
 
-            <div className="admin-reservations-profile">
-              <span
-                className="admin-reservations-profile-avatar"
-                aria-hidden="true"
-              >
-                {(auth.currentUser?.displayName || "A")
-                  .slice(0, 1)
-                  .toUpperCase()}
-              </span>
-              <span className="admin-reservations-profile-copy">
-                <strong>
-                  {auth.currentUser?.displayName || "Cafe Admin"}
-                </strong>
-                <small>Staff</small>
-              </span>
-            </div>
+            <WorkspaceProfileBadge user={user} role={role} />
           </header>
 
           {loading ? (
@@ -1144,8 +1358,10 @@ function AdminReservations() {
                           </strong>
                         </div>
                         <div>
-                          <span>AMOUNT SUBMITTED</span>
-                          <strong>{formatPHP(reservation.amountPaidNow)}</strong>
+                          <span>{getReservationPaymentAmountLabel(reservation)}</span>
+                          <strong>
+                            {formatPHP(getReservationPaymentAmount(reservation))}
+                          </strong>
                         </div>
                         <div>
                           <span>REMAINING BALANCE</span>
@@ -1169,7 +1385,7 @@ function AdminReservations() {
                                 <button
                                   type="button"
                                   className="admin-reservation-receipt-thumbnail"
-                                  onClick={() => setReceiptPreview({
+                                  onClick={() => openReceiptPreview({
                                     url: reservation.paymentProofUrl,
                                     label: `Reservation #${reservation.id
                                       .slice(0, 8)
@@ -1265,7 +1481,7 @@ function AdminReservations() {
         ref={receiptDialogRef}
         className="admin-reservation-receipt-dialog"
         aria-label="Reservation payment receipt"
-        onClose={() => setReceiptPreview(null)}
+        onClose={closeReceiptPreview}
       >
         {receiptPreview && (
           <div className="admin-reservation-receipt-dialog-content">
@@ -1279,7 +1495,48 @@ function AdminReservations() {
                 ×
               </button>
             </header>
-            <img src={receiptPreview.url} alt={receiptPreview.label} />
+            <div
+              ref={receiptImageViewportRef}
+              className={`admin-reservation-receipt-image-viewport${receiptZoom.scale > 1 ? " is-zoomed" : ""}${receiptIsPanning ? " is-panning" : ""}`}
+              onDoubleClick={handleReceiptImageDoubleClick}
+              onPointerDown={handleReceiptPointerDown}
+              onPointerMove={handleReceiptPointerMove}
+              onPointerUp={handleReceiptPointerEnd}
+              onPointerCancel={handleReceiptPointerEnd}
+              onLostPointerCapture={handleReceiptPointerEnd}
+              role="group"
+              aria-label="Reservation receipt. Double-click to zoom; drag to pan when zoomed."
+            >
+              <img
+                ref={receiptImageRef}
+                src={receiptPreview.url}
+                alt={receiptPreview.label}
+                draggable="false"
+                style={{
+                  transform: `translate3d(${receiptZoom.x}px, ${receiptZoom.y}px, 0) scale(${receiptZoom.scale})`,
+                  transformOrigin: receiptZoom.scale > 1
+                    ? `${receiptZoom.originX}px ${receiptZoom.originY}px`
+                    : "50% 50%",
+                }}
+              />
+              <div className="admin-reservation-receipt-zoom-hint">
+                {receiptZoom.scale > 1 ? (
+                  <>
+                    <span>2× zoomed · Drag to pan</span>
+                    <button
+                      type="button"
+                      onClick={resetReceiptZoom}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                    >
+                      Reset zoom
+                    </button>
+                  </>
+                ) : (
+                  <span>Double-click to zoom</span>
+                )}
+              </div>
+            </div>
             <a
               href={receiptPreview.url}
               target="_blank"

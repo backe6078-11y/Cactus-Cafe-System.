@@ -1181,9 +1181,7 @@
 }
 
 .order-gcash-order-card .order-gcash-copy,
-.order-gcash-order-card .order-payment-proof-link,
-.order-gcash-request-card .order-gcash-copy,
-.order-gcash-request-card .order-payment-proof-link {
+.order-gcash-request-card .order-gcash-copy {
   min-height: 34px;
   padding: 6px 10px;
 }
@@ -1220,12 +1218,6 @@
   max-width: 72px;
   line-height: 1.35;
   overflow-wrap: anywhere;
-}
-
-.order-gcash-order-card .order-payment-proof-link,
-.order-gcash-request-card .order-payment-proof-link {
-  flex: 0 0 auto;
-  white-space: nowrap;
 }
 
 .order-gcash-verification-note {
@@ -1489,18 +1481,6 @@
   object-fit: contain;
 }
 
-.order-payment-proof-link {
-  display: inline-flex;
-  min-height: 40px;
-  align-items: center;
-  padding: 7px 10px;
-  border: 1px solid rgb(27 69 50 / 24%);
-  border-radius: 9px;
-  background: #fff;
-  color: var(--gcash-green);
-  text-decoration: none;
-}
-
 .order-gcash-actions {
   padding-top: 10px;
   border-top: 1px solid rgb(27 69 50 / 18%);
@@ -1583,21 +1563,59 @@
   font-size: 12px;
 }
 
-.order-receipt-dialog-card img {
-  display: block;
+.order-receipt-image-viewport {
+  position: relative;
+  display: grid;
   width: 100%;
   max-height: min(68vh, 900px);
+  overflow: hidden;
+  place-items: center;
   border: 1px solid rgb(27 69 50 / 18%);
   border-radius: 10px;
   background: #fff;
-  object-fit: contain;
+  touch-action: none;
+  cursor: zoom-in;
 }
 
-.order-receipt-dialog-card > a {
-  color: var(--gcash-green);
-  font-size: 12px;
-  font-weight: 750;
-  text-underline-offset: 3px;
+.order-receipt-image-viewport.is-zoomed {
+  cursor: grab;
+}
+
+.order-receipt-image-viewport.is-panning {
+  cursor: grabbing;
+}
+
+.order-receipt-image-viewport img {
+  display: block;
+  width: 100%;
+  max-height: min(68vh, 900px);
+  background: #fff;
+  object-fit: contain;
+  transform-origin: center;
+  transition: transform 180ms ease;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.order-receipt-image-viewport.is-panning img {
+  transition: none;
+}
+
+.order-receipt-zoom-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  max-width: calc(100% - 20px);
+  padding: 6px 9px;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 999px;
+  background: rgb(18 49 34 / 78%);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
 }
 
 .details-total {
@@ -2511,15 +2529,6 @@
   line-height: 1.5;
 }
 
-.admin-orders-profile {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 11px;
-  padding-left: 20px;
-  border-left: 1px solid var(--orders-admin-border);
-}
-
 .admin-orders-header-tools {
   display: flex;
   flex: 0 0 auto;
@@ -2563,53 +2572,6 @@
 .admin-orders-sound-toggle svg {
   width: 16px;
   height: 16px;
-}
-
-.admin-orders-profile-avatar {
-  display: grid;
-  width: 40px;
-  height: 40px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--orders-admin-green-soft);
-  color: var(--orders-admin-green);
-  font-size: 14px;
-  font-weight: 850;
-}
-
-.admin-orders-profile-copy {
-  display: grid;
-  gap: 4px;
-}
-
-.admin-orders-profile-copy strong {
-  max-width: 150px;
-  overflow: hidden;
-  color: var(--orders-admin-ink);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admin-orders-profile-role {
-  display: inline-flex;
-  width: fit-content;
-  align-items: center;
-  padding: 3px 8px;
-  border-radius: 999px;
-  font-size: 9px;
-  font-weight: 850;
-  line-height: 1.2;
-}
-
-.admin-orders-profile-role.is-admin {
-  background: var(--orders-admin-green-soft);
-  color: var(--orders-admin-green-dark);
-}
-
-.admin-orders-profile-role.is-staff {
-  background: #f2f0e8;
-  color: #716241;
 }
 
 .admin-orders-mobile-toggle,
@@ -3320,26 +3282,9 @@
     font-size: 8px;
   }
 
-  .admin-orders-profile {
-    padding-left: 10px;
-  }
-
   .admin-orders-sound-toggle {
     min-height: 34px;
     padding-inline: 10px;
-  }
-
-  .admin-orders-profile-avatar {
-    width: 34px;
-    height: 34px;
-  }
-
-  .admin-orders-profile-copy {
-    gap: 0;
-  }
-
-  .admin-orders-profile-copy strong {
-    display: none;
   }
 
   .admin-orders-mobile-toggle {
@@ -3825,141 +3770,6 @@
   }
 }
 
-.rider-assignment-panel {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 20px;
-  padding: 14px 27px;
-  border-bottom: 1px solid var(--orders-admin-border);
-  background: #fbfdfb;
-}
-
-.rider-assignment-current {
-  display: grid;
-  justify-items: start;
-  gap: 5px;
-}
-
-.rider-assignment-current .order-label {
-  margin: 0;
-}
-
-.rider-assignment-badge,
-.rider-assignment-unassigned {
-  display: inline-flex;
-  min-height: 27px;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 850;
-}
-
-.rider-assignment-badge {
-  background: var(--orders-admin-green-soft);
-  color: var(--orders-admin-green-dark);
-}
-
-.rider-assignment-unassigned {
-  background: #f1f3f1;
-  color: var(--orders-admin-muted);
-}
-
-.rider-assignment-controls {
-  display: flex;
-  min-width: min(100%, 430px);
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.rider-assignment-controls select {
-  width: min(100%, 280px);
-  min-width: 0;
-  min-height: 38px;
-  padding: 0 10px;
-  border: 1px solid var(--orders-admin-border);
-  border-radius: 10px;
-  background: var(--orders-admin-surface);
-  color: var(--orders-admin-ink);
-  font: inherit;
-  font-size: 11px;
-}
-
-.rider-assignment-button {
-  min-height: 38px;
-  flex: 0 0 auto;
-  padding: 0 13px;
-  border: 1px solid var(--orders-admin-green);
-  border-radius: 10px;
-  background: var(--orders-admin-green);
-  color: var(--orders-admin-surface);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 850;
-  cursor: pointer;
-  transition: background 150ms ease, border-color 150ms ease;
-}
-
-.rider-assignment-button:hover:not(:disabled) {
-  border-color: var(--orders-admin-green-dark);
-  background: var(--orders-admin-green-dark);
-}
-
-.rider-assignment-button:disabled,
-.rider-assignment-controls select:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.rider-assignment-button:focus-visible,
-.rider-assignment-controls select:focus-visible {
-  outline: 3px solid var(--orders-admin-orange);
-  outline-offset: 2px;
-}
-
-.rider-assignment-lock-note {
-  flex: 0 0 100%;
-  margin: -4px 0 0;
-  color: var(--orders-admin-muted);
-  font-size: 10px;
-}
-
-@media (max-width: 700px) {
-  .rider-assignment-panel {
-    align-items: stretch;
-    padding-inline: 18px;
-  }
-
-  .rider-assignment-controls {
-    min-width: 100%;
-  }
-
-  .rider-assignment-controls select {
-    flex: 1 1 auto;
-  }
-}
-
-@media (max-width: 420px) {
-  .rider-assignment-controls {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .rider-assignment-controls select,
-  .rider-assignment-button {
-    width: 100%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rider-assignment-button {
-    transition: none;
-  }
-}
-
 .order-qr-scan-button {
   min-height: 39px;
   padding: 0 14px;
@@ -4021,7 +3831,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .order-qr-scan-button,
-  .admin-order-card.is-qr-highlighted {
+  .admin-order-card.is-qr-highlighted,
+  .order-receipt-image-viewport img {
     animation: none;
     transition: none;
   }

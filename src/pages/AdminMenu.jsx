@@ -17,9 +17,11 @@ import { NavLink, useNavigate } from "react-router-dom";
 
 import AdminWorkspaceNavigation from "../components/AdminWorkspaceNavigation";
 import AdminLoadingSkeleton from "../components/AdminLoadingSkeleton";
+import WorkspaceProfileBadge from "../components/WorkspaceProfileBadge";
 import { useAuth } from "../context/Authcontext";
 import { logout } from "../services/authService";
 import { auth, db } from "../services/firebase";
+import { getWorkspaceRoleLabel } from "../utils/userRole";
 import {
   createMenuWriteService,
   MenuWriteConflictError,
@@ -196,7 +198,8 @@ const MenuCardImage = memo(({ item, imageFitMode, onPreview }) => {
 
 function AdminMenu() {
   const navigate = useNavigate();
-  const { role } = useAuth();
+  const { role, user } = useAuth();
+  const workspaceRoleLabel = getWorkspaceRoleLabel(role) || "Café Staff";
 
   const [menuItems, setMenuItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -915,7 +918,7 @@ function AdminMenu() {
         className={`admin-menu-sidebar ${
           mobileNavigationOpen ? "is-open" : ""
         }`}
-        aria-label="Admin navigation"
+        aria-label={`${workspaceRoleLabel} navigation`}
       >
         <NavLink
           to="/admin/menu"
@@ -926,7 +929,7 @@ function AdminMenu() {
           <span>
             <strong>Cactus Café</strong>
             <small>
-              {role === "admin" ? "ADMIN WORKSPACE" : "STAFF WORKSPACE"}
+              {workspaceRoleLabel.toUpperCase()} WORKSPACE
             </small>
           </span>
         </NavLink>
@@ -975,15 +978,7 @@ function AdminMenu() {
             <h1>Menu Management</h1>
             <p>Manage your products, categories, and availability.</p>
           </div>
-          <div className="admin-menu-profile">
-            <span className="admin-menu-profile-avatar" aria-hidden="true">
-              {(auth.currentUser?.displayName || "A").slice(0, 1).toUpperCase()}
-            </span>
-            <span className="admin-menu-profile-copy">
-              <strong>{auth.currentUser?.displayName || "Cafe Admin"}</strong>
-              <small>Staff</small>
-            </span>
-          </div>
+          <WorkspaceProfileBadge user={user} role={role} />
         </header>
 
         {loading ? (
